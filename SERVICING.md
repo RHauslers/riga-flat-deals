@@ -1,13 +1,13 @@
 # SERVICING — Flat_Searcher
 
-Last updated: 2026-11-29 17:49
+Last updated: 2026-11-29 17:52
 
 Living document. Updated after each Devin session. Read this first.
 
 
 ## Current handoff (2026-11-29 17:42)
 
-- Working tree is intentionally uncommitted and test-green: `python -X utf8 -m unittest discover -s tests -q` -> 297 tests OK. Tracebacks mentioning intentional mock effects `ss boom` / `pp boom` in test output are expected.
+- Checkpoint b43abe8 is committed and test-green: `python -X utf8 -m unittest discover -s tests -q` -> 297 tests OK. Tracebacks mentioning intentional mock effects `ss boom` / `pp boom` in test output are expected.
 - Jobs tab is implemented and live-verified, but `/improve` and `/iterate` are not complete. Do not claim they are done.
 - Next implementation priorities: finish auditing remaining `/improve` items against actual code (many may already exist), extract cars/notifier/car_digest/website god functions, broaden website/test hardening, then read this file fully and construct the history-aware `/iterate` 50 list. Jobs tab browser-smoke verified; no need to redo that.
 - Scratch `_patch*.py` and `_job*.html` probes were removed after use. `helper_scripts/add_cv_photo_frame.py` is unrelated pre-existing user work and must not be deleted.
@@ -15,6 +15,12 @@ Living document. Updated after each Devin session. Read this first.
 
 ## Changelog
 
+- 2026-11-29 17:52 — committed the green checkpoint as b43abe8
+  (`feat: add IT jobs tab and harden digest pipeline`, 56 files). The
+  pre-existing unrelated helper_scripts/add_cv_photo_frame.py was left
+  untracked and untouched. Earlier statements in this session saying
+  "no commit yet" are superseded by this entry. The commit is a checkpoint,
+  not completion of the full /improve 100 + /iterate 50 scope.
 - 2026-11-29 17:49 — verification checkpoint: added byte-for-byte website
   rebuild idempotence and archive-local-link regression tests. The link test
   caught a real dead nav link when no jobs digest existed; website.py now
