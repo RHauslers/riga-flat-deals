@@ -1,6 +1,6 @@
 # SERVICING — Flat_Searcher
 
-Last updated: 2026-11-29 19:09
+Last updated: 2026-11-29 19:13
 
 Living document. Updated after each Devin session. Read this first.
 
@@ -30,6 +30,8 @@ Living document. Updated after each Devin session. Read this first.
   project's automated browser smoke test (requires playwright chromium).
 
 ## Changelog
+
+- 2026-11-29 19:13 — Session wrap (3h continuous improvement): final visual audit passed on all five tabs desktop+mobile+dark. Verified non-bugs: visidarbi.lv low IT yield is genuine (category nearly empty on the source itself — no parser fix needed); compound titles like "DevOps Engineer – Senior C# Development for Cloud Platform" are employer-written, not concatenation bugs; flats/cars tables already had .scroll-x mobile wrapping. Known data-interpretation caveat noted for future work: market-median Δ7d can swing wildly (e.g. +31%) on composition changes in small pools — consider surfacing pool size or suppressing low-confidence deltas. Pushed c58a861. Open backlog for next session: god-function extraction in notifier.py/car_digest.py/website.py (/improve items), salary-hint digest inclusion lands in tonight's production run automatically.
 
 - 2026-11-29 19:09 — Visual polish round 2: empty "New today"/"Closing soon" cards now hidden when empty (was a blank white box); salary cells for non-monthly periods show monthly-equivalent hint (e.g. `97600-146400 €/gadā bruto (≈€8133–12200/mo)`) so yearly/hourly rates are comparable at a glance; fixed test-network-leak in test_scrape_error_propagates (city24 API fast path made real network calls in tests — mocked; parser suite now runs in 0.02s). Mobile jobs table verified scrolling cleanly with .scroll-x. Browser verification: hide-reposts exactly -25 rows, no console errors, employer duplicates consolidated.
 
