@@ -12,6 +12,23 @@ publishes the result as a static site on GitHub Pages:
   comparable pool goes up to ~€1M for context), deduplicated across the two
   sites, with every car scored against comparable ads of the same
   model/fuel/year/mileage/engine; low mileage and newer year lift the score.
+- **IT jobs** — a third tab scraping IT vacancies from cv.lv, CV Market,
+  VisiDarbi.lv (an aggregator across Latvian job boards) and ss.com
+  programmer ads, deduplicated cross-source by normalised
+  title+company+city (repost links are kept on the canonical row). Rows are
+  enriched with location/work-mode/seniority/tech-stack/employment-type/
+  language detection, hourly-or-daily salary normalisation to monthly
+  figures, and parsed published/deadline dates (closing-soon urgency
+  badges). The interactive table sorts numerically by salary/dates via
+  clickable headers and offers faceted filtering (source chips, mode,
+  seniority, tech, location, salary range, new-only / hide-seen /
+  hide-reposts / favorites), multi-keyword AND search with safe text-node
+  highlighting, filters persisted in localStorage and shareable through the
+  URL query string, CSV export and copy-links of the filtered set, a
+  favorite/watchlist star per row, expandable per-row details, and summary
+  cards for new-today / closing-soon / top-employers (click to filter) /
+  source coverage. Source fetch failures surface in an error banner rather
+  than silently dropping coverage.
 - **Trends & gone** — per-district / per-model price trends (7-day delta +
   sparkline), price sparklines on each flat row, auction countdown and
   registration-deadline badges plus NEW / bid-movement markers, and a
@@ -46,7 +63,7 @@ publishes the result as a static site on GitHub Pages:
   a localStorage watchlist pins rows across all sections (with a live
   drop/gone summary and one-click `Clear gone` button); every deal row is
   deep-linkable via `#r-<key>` anchors.
-- **Archive** — the last 30 days of both digests. Archived digest pages have
+- **Archive** — the last 30 days of all three digests. Archived digest pages have
   the large embedded market JSON stripped (the budget tool is a live-page
   feature); tables and gone sections stay intact. The archive index also
   shows a 14-day coverage strip so missed runs are visible at a glance.

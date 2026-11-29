@@ -191,6 +191,7 @@ def write_shared_assets():
     import hashlib
     import notifier
     import car_digest
+    import jobs_ui
 
     asset_dir = os.path.join(DOCS_DIR, "assets")
     os.makedirs(asset_dir, exist_ok=True)
@@ -201,6 +202,7 @@ def write_shared_assets():
         "flat-watch": ("flat-watch", "js", notifier.FLAT_WATCH_JS),
         "car-budget": ("car-budget", "js", car_digest.CAR_BUDGET_JS),
         "car-watch": ("car-watch", "js", car_digest.CAR_WATCH_JS),
+        "job-filter": ("job-filter", "js", jobs_ui.job_filter_js_body()),
     }
     out = {}
     for key, (stem, ext, body) in bodies.items():
@@ -210,15 +212,10 @@ def write_shared_assets():
         if not os.path.exists(path):
             utils.write_text(path, body)
         out[key] = name
-        prefix = f"{stem}."
-        suffix = f".{ext}"
-        for old in os.listdir(asset_dir):
-            if (old.startswith(prefix) and old.endswith(suffix)
-                    and old != name and len(old) == len(name)):
-                try:
-                    os.remove(os.path.join(asset_dir, old))
-                except OSError:
-                    pass
+        # Older hashed assets are deliberately kept: archived digest copies
+        # keep pointing at the hash that was current when they were written,
+        # so a future CSS/JS change never forces a mass rewrite of the whole
+        # archive (and old links never break). Assets are a few KB each.
     return out
 
 
@@ -259,6 +256,10 @@ def _externalize_shared_assets(path, prefix, assets):
         external = (f'<script id="{element_id}" src="{prefix}assets/{assets[key]}" '
                     f'defer></script>')
         content = content.replace(inline, external, 1)
+    import jobs_ui
+    job_external = (f'<script id="job-filter-js" src="{prefix}assets/{assets["job-filter"]}" '
+                    f'defer></script>')
+    content = content.replace(jobs_ui.JOB_FILTER_JS.strip(), job_external, 1)
     if content != original:
         try:
             utils.write_text(path, content)
@@ -268,7 +269,8 @@ def _externalize_shared_assets(path, prefix, assets):
 
 def _externalize_hosted_assets(assets):
     """Externalize shared assets in live tabs and archived hosted copies."""
-    for name in ("index.html", "cars.html", "jobs.html", "market.html"):
+    for name in ("index.html", "cars.html", "jobs.html", "market.html",
+                 "archive.html"):
         path = os.path.join(DOCS_DIR, name)
         if os.path.exists(path):
             _externalize_shared_assets(path, "", assets)
@@ -451,6 +453,22 @@ def _publish_dated_digests(kind, live_filename, today, placeholder_html=None):
         {"digest": "flat", "cars": "car", "jobs": "jobs"}.get(kind, kind), latest_date, today)
         if latest_date != today else "")
     return digests, latest_date, archive_name, stale
+
+
+def _extract_job_summary(html):
+    """Short jobs summary: machine metadata first, then visible KPIs."""
+    meta = _meta_summary(html)
+    if meta:
+        return meta
+    text = _plain_text(html)
+    parts = []
+    open_ads = re.search(r"(\d+)\s+Open ads", text)
+    new = re.search(r"(\d+)\s+New today", text)
+    if open_ads:
+        parts.append(f"{open_ads.group(1)} open")
+    if new:
+        parts.append(f"{new.group(1)} new")
+    return ", ".join(parts)
 
 
 def build(today=None):
@@ -638,12 +656,18 @@ def build(today=None):
     job_rows = []
     for f in job_archive_files:
         d = _digest_date(f, "jobs") or f
+        fpath = os.path.join(ARCHIVE_DIR, f)
+        try:
+            with open(fpath, "r", encoding="utf-8") as fh:
+                job_summary = _extract_job_summary(fh.read())
+        except OSError:
+            job_summary = ""
         label = escape(d)
         if f == job_archive_name:
             label += " (today)" if d == today else " (latest)"
         job_rows.append(
             f"<tr><td><b><a href='archive/{escape(f)}'>{label}</a></b></td>"
-            f"<td class='note'>IT job digest</td></tr>"
+            f"<td class='note'>{escape(job_summary)}</td></tr>"
         )
     job_rows_html = "\n".join(job_rows) if job_rows else \
         '<tr><td colspan="2">Not generated yet.</td></tr>'
@@ -717,6 +741,12 @@ for {config.ARCHIVE_KEEP_DAYS} days.</p>
 </body></html>"""
 
     utils.write_text(os.path.join(DOCS_DIR, "archive.html"), archive_html)
+
+    # Shared CSS/JS: write content-hashed assets once, then point all hosted
+    # copies (live tabs + archived digests) at them instead of repeating the
+    # inline payloads — this is what keeps daily archive commits small.
+    assets = write_shared_assets()
+    _externalize_hosted_assets(assets)
 
     print(f"[site] built: index.html ({'digest ' + latest_date if latest_date else 'no flat digest'}), cars.html "
           f"({car_archive_name or 'placeholder'}), archive.html "

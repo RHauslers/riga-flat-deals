@@ -22,10 +22,32 @@ SS_PROGRAMMER_URL = "https://www.ss.com/en/work/are-required/programmer/"
 
 
 def _fetch(url):
+    """Fetch one jobs page with bounded retries for transient failures."""
     headers = {"User-Agent": USER_AGENT}
-    r = requests.get(url, headers=headers, timeout=config.JOB_SOURCE_TIMEOUT_SECONDS)
-    r.raise_for_status()
-    return r.text
+    last = None
+    for attempt in range(config.JOB_RETRY_ATTEMPTS):
+        try:
+            r = requests.get(url, headers=headers,
+                             timeout=config.JOB_SOURCE_TIMEOUT_SECONDS)
+            if r.status_code in (429, 500, 502, 503, 504) and attempt + 1 < config.JOB_RETRY_ATTEMPTS:
+                delay = utils.retry_after_seconds(r)
+                if delay is None:
+                    delay = config.JOB_RETRY_BACKOFF_SECONDS * (attempt + 1)
+                print(f"[jobs] {r.status_code} on {url} — retrying in {delay:.0f}s")
+                time.sleep(delay)
+                continue
+            r.raise_for_status()
+            return r.text
+        except (requests.ConnectionError, requests.Timeout, requests.HTTPError) as exc:
+            last = exc
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            retryable = isinstance(exc, (requests.ConnectionError, requests.Timeout)) or status in (429, 500, 502, 503, 504)
+            if not retryable or attempt + 1 >= config.JOB_RETRY_ATTEMPTS:
+                raise
+            delay = config.JOB_RETRY_BACKOFF_SECONDS * (attempt + 1)
+            print(f"[jobs] fetch failed for {url} ({exc}); retrying in {delay:.0f}s")
+            time.sleep(delay)
+    raise last
 
 
 def _clean(text):
@@ -162,7 +184,10 @@ def _paged(url_for_page, parser, max_pages=None):
         new = [j for j in batch if job_identity(j) not in seen]
         rows.extend(new)
         seen.update(job_identity(j) for j in new)
-        if not batch or len(batch) < 20:  # both cv.lv/CV Market use 20-25/page
+        # Stop on an empty page, a short (last) page, or a page whose rows
+        # were all seen before — some boards repeat the last page instead of
+        # returning empty, which would otherwise paginate to the cap.
+        if not batch or len(batch) < 20 or not new:
             break
         if page + 1 < max_pages:
             time.sleep(config.JOB_REQUEST_DELAY_SECONDS)
@@ -201,10 +226,10 @@ def parse_ss_com(html, base_url=SS_PROGRAMMER_URL):
 
 
 IT_TITLE_RE = re.compile(
-    r"\b(it|developer|programmer|software|engineer|devops|qa|tester|data|"
-    r"backend|front.?end|full.?stack|web|cloud|network|systems?|support|"
-    r"security|database|analyst|architect|administrator|programmēt|"
-    r"izstrādātāj|inženier|dator|sistēm|tehniķ)\b", re.I)
+    r"\b(it\b|developer\w*|programmer\w*|software|engineer\w*|devops|qa\b|tester\w*|"
+    r"backend\w*|front.?end\w*|full.?stack|web\b|cloud|network\w*|systems?\w*|support|"
+    r"security|database\w*|analyst\w*|architect\w*|administrator\w*|programm\w*|"
+    r"izstr\w*|inženier\w*|dator\w*|sist\w*|tehni\w*|data\s+(analyst|engineer|scientist)\w*)", re.I)
 
 
 def looks_it_related(job):

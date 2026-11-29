@@ -542,6 +542,21 @@ function sortTable(tableId, colIdx) {
     }
   }
 }
+
+// Keyboard access: sortable headers become focusable buttons that react to
+// Enter/Space. Progressive enhancement — mouse onclick keeps working either way.
+document.addEventListener('DOMContentLoaded', function() {
+  document.querySelectorAll('th.sort-th').forEach(function(th) {
+    if (!th.hasAttribute('tabindex')) th.setAttribute('tabindex', '0');
+    if (!th.hasAttribute('role')) th.setAttribute('role', 'button');
+    th.addEventListener('keydown', function(ev) {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        th.click();
+      }
+    });
+  });
+});
 """
 
 # ---------------------------------------------------------------------------

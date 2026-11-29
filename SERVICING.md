@@ -1,20 +1,77 @@
 # SERVICING — Flat_Searcher
 
-Last updated: 2026-11-29 17:52
+Last updated: 2026-11-29 18:28
 
 Living document. Updated after each Devin session. Read this first.
 
 
-## Current handoff (2026-11-29 17:42)
+## Current handoff (2026-11-29 18:28)
 
-- Checkpoint b43abe8 is committed and test-green: `python -X utf8 -m unittest discover -s tests -q` -> 297 tests OK. Tracebacks mentioning intentional mock effects `ss boom` / `pp boom` in test output are expected.
-- Jobs tab is implemented and live-verified, but `/improve` and `/iterate` are not complete. Do not claim they are done.
-- Next implementation priorities: finish auditing remaining `/improve` items against actual code (many may already exist), extract cars/notifier/car_digest/website god functions, broaden website/test hardening, then read this file fully and construct the history-aware `/iterate` 50 list. Jobs tab browser-smoke verified; no need to redo that.
-- Scratch `_patch*.py` and `_job*.html` probes were removed after use. `helper_scripts/add_cv_photo_frame.py` is unrelated pre-existing user work and must not be deleted.
-- `data/jobs_seen.json` is operational state and should be kept; `data/digests/jobs_2026-11-29.html`, `docs/jobs.html`, and `docs/archive/jobs_2026-11-29.html` are the first live Jobs outputs.
+- The user-approved `/iterate 50` Jobs/platform batch is COMPLETE (all 50
+  contract items implemented as grouped features; see changelog). Suite:
+  `python -X utf8 -m unittest discover -s tests -q` -> 315 tests OK.
+  Automated browser smoke: `python -X utf8 helper_scripts/smoke_jobs_ui.py`
+  -> SMOKE OK on the live 287-row docs/jobs.html.
+- `/improve 100` remains PARTIALLY done: the big-ticket items landed
+  (main.py/cars.py decomposition, notifier column specs, schema envelopes,
+  shared assets, lockfile/CI audit, jobs tab), but god-function extraction
+  of notifier.py/car_digest.py/website.py and parts of the deeper
+  test-hardening list are still open. Do not claim /improve is complete.
+- CRITICAL local-dev hazard (recurring): any real `website.build()` /
+  `jobs.run()` / `main.run()` on this machine prunes tracked October
+  digests because the machine clock (2026-11-29) is ~30 days ahead of the
+  real data (2026-10-31) and ARCHIVE_KEEP_DAYS=30. It happened twice this
+  session; files were restored via git checkout both times. To run builds
+  locally without mass deletions, monkeypatch:
+  `website.prune_old_digests = lambda *a, **k: None` before build/run.
+- Another staleness trap: a long-running scrape process uses the code as of
+  its import time; editing jobs_ui.py mid-scrape means the digest embeds
+  STALE inline JS, which then fails the exact-match externalization
+  silently (inline stays — works, just unoptimized). If in doubt, re-render.
+- `helper_scripts/add_cv_photo_frame.py` is unrelated pre-existing user
+  work — never delete or commit it. helper_scripts/smoke_jobs_ui.py is this
+  project's automated browser smoke test (requires playwright chromium).
 
 ## Changelog
 
+- 2026-11-29 18:28 — /iterate 50 batch COMPLETE.
+  Grouped implementation of all 50 contract items on the Jobs tab:
+  enrichment (normalised location/work-mode/seniority/tech/employment/
+  language facets, hourly+daily salary normalised to monthly, parsed
+  published/deadline dates with urgency badges) in jobs.py; the whole
+  interactive UI in NEW jobs_ui.py (source chips, facet selects, salary
+  range, new-only/hide-seen/hide-reposts/favorites toggles, multi-keyword
+  AND search with DOM-safe text-node highlighting, localStorage persistence
+  + URL query sharing, CSV export, copy-links, watchlist stars, expandable
+  details, new-today/closing-soon/top-employer/source-coverage cards,
+  empty-results state, live result-count summary, error banner for failed
+  sources). Real bugs found and fixed along the way: (1) dedupe canonical
+  key ignored location normalisation — 'Rīga' vs 'Rīga, Latvia' reposts did
+  not merge; now uses the normalised primary city; (2) data-search
+  attribute duplicated all row text (+350 B/row) — removed, JS searches
+  textContent instead; (3) write_shared_assets/_externalize_hosted_assets
+  were DEAD CODE — never called in build(); now wired, and old hashed
+  assets are kept forever so archive references stay stable instead of
+  churning (archive rewrites were a one-time ~5-line diff per file);
+  (4) archive.html itself is now externalized; (5) job-filter JS is
+  externalized as pure JS (first version wrote script tags into the .js
+  asset); (6) _paged paginated to the cap when a board repeats the last
+  full page — now stops on all-duplicate pages; (7) IT_TITLE_RE missed
+  Latvian plural stems (sistēmu administrators) — stemmed regex with a
+  positive/negative test matrix; (8) retry/backoff policy with Retry-After
+  support added to job fetches; (9) keyboard-accessible sort headers
+  (tabindex/role/Enter/Space) added to shared SORT_JS, benefiting all tabs.
+  New regression coverage: pagination boundaries, malformed ss.com rows,
+  corrupt state recovery, dedupe normalisation matrix, byte-size guard
+  (300-row digest < 450 KiB), byte-for-byte archive idempotence, XSS
+  strings, error banner, summary sections — tests/test_jobs.py grew 8 -> 26
+  tests, suite 298 -> 315 OK. Live re-scrape: 287 ads, 19 cross-source
+  duplicates merged; archive index shows real metadata summary ('287 open
+  ads, 4 new'). Browser smoke (helper_scripts/smoke_jobs_ui.py) green on
+  the real hosted page: 287 rows, 3 asset requests, AND-search,
+  highlighting with intact links, reset, empty state, persistence across
+  reload. README documents the jobs tab. /improve 100 remains partially
+  open as noted in the handoff — do not claim it is complete.
 - 2026-11-29 17:52 — committed the green checkpoint as b43abe8
   (`feat: add IT jobs tab and harden digest pipeline`, 56 files). The
   pre-existing unrelated helper_scripts/add_cv_photo_frame.py was left

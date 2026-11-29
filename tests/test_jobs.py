@@ -80,6 +80,105 @@ class TestJobParsers(unittest.TestCase):
         self.assertEqual(rows[0]["location"], "Riga, Centre")
 
 
+
+
+class TestJobFetchAndState(unittest.TestCase):
+    def test_fetch_retries_429_then_succeeds(self):
+        import requests
+        first = mock.Mock(status_code=429, headers={"Retry-After": "0"}, text="")
+        first.raise_for_status.side_effect = requests.HTTPError("429", response=first)
+        second = mock.Mock(status_code=200, headers={}, text="ok")
+        second.raise_for_status.return_value = None
+        with mock.patch.object(job_boards.requests, "get", side_effect=[first, second]) as get,              mock.patch.object(job_boards.time, "sleep", return_value=None):
+            self.assertEqual(job_boards._fetch("https://www.cv.lv/x"), "ok")
+        self.assertEqual(get.call_count, 2)
+
+    def test_paged_stops_on_short_page_and_dedupes(self):
+        pages = iter(["A", "B"])
+        with mock.patch.object(job_boards, "_fetch", side_effect=lambda url: next(pages)),              mock.patch.object(job_boards, "parse_cv_lv", side_effect=[
+                 [{"source": "cv.lv", "id": "1", "url": "u"}],
+                 [{"source": "cv.lv", "id": "1", "url": "u"}]]):
+            rows = job_boards._paged(lambda p: f"u{p}", job_boards.parse_cv_lv)
+        self.assertEqual(len(rows), 1)
+
+    def test_paged_stops_on_repeated_page(self):
+        full = [{"source": "cv.lv", "id": str(i), "url": f"u{i}"} for i in range(25)]
+        calls = []
+        def fake_fetch(url):
+            calls.append(url)
+            return "page"
+        with mock.patch.object(job_boards, "_fetch", side_effect=fake_fetch),              mock.patch.object(job_boards, "parse_cv_lv", return_value=full),              mock.patch.object(job_boards.time, "sleep", return_value=None):
+            rows = job_boards._paged(lambda p: f"u{p}", job_boards.parse_cv_lv)
+        self.assertEqual(len(rows), 25)
+        self.assertEqual(len(calls), 2, "page 2 is all duplicates -> stop")
+
+    def test_paged_caps_at_max_pages(self):
+        full = [{"source": "cv.lv", "id": "x", "url": "u"}]
+        n = [0]
+        def parser(_html):
+            n[0] += 1
+            return [{"source": "cv.lv", "id": f"p{n[0]}-{i}", "url": f"u{n[0]}-{i}"}
+                    for i in range(25)]
+        with mock.patch.object(job_boards, "_fetch", return_value="page"),              mock.patch.object(job_boards.time, "sleep", return_value=None):
+            rows = job_boards._paged(lambda p: f"u{p}", parser)
+        self.assertEqual(len(rows), 25 * config.JOB_MAX_PAGES)
+
+    def test_ss_com_malformed_rows_are_skipped(self):
+        html = "<table><tr id='tr_bad'><td>no link</td></tr>" + SS_HTML + "</table>"
+        rows = job_boards.parse_ss_com(html)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["company"], "Example SIA")
+
+    def test_load_state_recovers_corrupt_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "jobs_seen.json")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("{not json")
+            with mock.patch.object(config, "JOBS_STATE_JSON", path):
+                state = jobs.load_state()
+        self.assertEqual(state, {"version": 1, "jobs": {}})
+
+    def test_it_relevance_positive_and_negative(self):
+        self.assertTrue(job_boards.looks_it_related({"title": "Backend Engineer"}))
+        self.assertTrue(job_boards.looks_it_related({"title": "Sistēmu administrators"}))
+        self.assertFalse(job_boards.looks_it_related({"title": "Sales manager"}))
+
+class TestJobEnrichment(unittest.TestCase):
+    def test_facets_salary_and_dates(self):
+        row = jobs.enrich_job({
+            "title": "Senior Python Developer remote",
+            "location": "rīga", "salary_min": 20, "salary_max": 30,
+            "salary_text": "20-30 EUR/hour", "published": "today",
+            "deadline": "atlikušas 5 dienas"}, "2026-11-29")
+        self.assertEqual(row["location_norm"], "Riga")
+        self.assertEqual(row["work_mode_norm"], "Remote")
+        self.assertEqual(row["seniority"], "Senior")
+        self.assertIn("Python", row["tech"])
+        self.assertEqual(row["salary_month_max"], 4800)
+        self.assertEqual(row["published_age_days"], 0)
+        self.assertEqual(row["deadline_days"], 5)
+        self.assertEqual(row["language"], "English")
+
+    def test_employment_language_and_tech_matrix(self):
+        row = jobs.enrich_job({"title": "QA test automation internship"}, "2026-11-29")
+        self.assertEqual(row["employment_type"], "Internship")
+        self.assertEqual(row["seniority"], "Intern")
+        self.assertIn("QA", row["tech"])
+        lat = jobs.enrich_job({"title": "Sistēmu administrators pilnu slodzi"}, "2026-11-29")
+        self.assertEqual(lat["language"], "Latvian")
+        self.assertEqual(lat["employment_type"], "Full-time")
+
+    def test_hour_day_month_salary_normalisation(self):
+        hourly = jobs.enrich_job({"salary_min": 10, "salary_max": 10,
+                                  "salary_text": "10 EUR/hour"}, "2026-11-29")
+        daily = jobs.enrich_job({"salary_min": 100, "salary_max": 100,
+                                 "salary_text": "100 EUR/day"}, "2026-11-29")
+        monthly = jobs.enrich_job({"salary_min": 2000, "salary_max": 2000,
+                                   "salary_text": "2000 EUR/month"}, "2026-11-29")
+        self.assertEqual(hourly["salary_month_min"], 1600)
+        self.assertEqual(daily["salary_month_min"], 2100)
+        self.assertEqual(monthly["salary_month_min"], 2000)
+
 class TestJobPipeline(unittest.TestCase):
     def test_dedupe_merges_cross_source_repost(self):
         a = {"source": "cv.lv", "id": "1", "title": "Python Developer",
@@ -115,6 +214,37 @@ class TestJobPipeline(unittest.TestCase):
         self.assertIn("Python &lt;Developer&gt;", html)
         self.assertNotIn("evil.example", html)
         self.assertIn("<tr class='job-row'", html)
+
+    def test_error_banner_surfaces_source_failures(self):
+        html = jobs.build_html([], "2026-11-29",
+                               errors={"cv.lv": "boom", "ss.com": "timeout"})
+        self.assertIn("Some job sources failed", html)
+        self.assertIn("cv.lv: boom", html)
+        self.assertIn("ss.com: timeout", html)
+
+    def test_summary_sections_render(self):
+        rows = [jobs.enrich_job({
+            "canonical_key": "k", "source": "cv.lv", "id": "1",
+            "title": "Python Developer", "company": "Alpha SIA", "location": "Rīga",
+            "url": "https://www.cv.lv/x", "badge": "NEW", "first_seen": "2026-11-29",
+            "deadline": "atlikušas 2 dienas"}, "2026-11-29")]
+        html = jobs.build_html(rows, "2026-11-29")
+        for needle in ("New today", "Closing soon", "Top employers",
+                       "Source coverage", "job-company-filter", "Alpha SIA"):
+            self.assertIn(needle, html)
+        self.assertIn('digest-summary', html)
+
+    def test_xss_strings_escaped_everywhere(self):
+        evil = "<script>alert(1)</script>"
+        row = jobs.enrich_job({
+            "canonical_key": "k", "source": "cv.lv", "id": "1",
+            "title": evil, "company": evil, "location": evil,
+            "url": "https://www.cv.lv/x", "snippet": evil,
+            "published": evil, "deadline": evil, "work_mode": evil},
+            "2026-11-29")
+        html = jobs.build_html([row], "2026-11-29")
+        self.assertNotIn("<script>alert(1)</script>", html)
+        self.assertIn("&lt;script&gt;", html)
 
     def test_site_copies_jobs_tab_and_archive_listing(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -172,3 +302,81 @@ class TestJobPipeline(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestJobDigestQuality(unittest.TestCase):
+    def test_dedupe_normalisation_matrix(self):
+        variants = [
+            {"source": "cv.lv", "id": str(i), "title": t, "company": c,
+             "location": loc, "url": f"https://www.cv.lv/{i}"}
+            for i, (t, c, loc) in enumerate([
+                ("Python Developer", "Example SIA", "Rīga"),
+                ("python developer", "example sia", "riga"),
+                ("Python  Developer", "Example  SIA", "Riga"),
+                ("Python Developer", "Example SIA", "Rīga, Latvia"),
+            ])]
+        out, merged = jobs.dedupe_jobs(variants)
+        self.assertEqual(len(out), 1, f"expected all variants to merge: {len(out)}")
+        self.assertEqual(merged, 3)
+
+    def test_dedupe_distinct_jobs_not_merged(self):
+        rows = [
+            {"source": "cv.lv", "id": "1", "title": "Python Developer",
+             "company": "Alpha SIA", "location": "Rīga", "url": "https://www.cv.lv/1"},
+            {"source": "cv.lv", "id": "2", "title": "Java Developer",
+             "company": "Alpha SIA", "location": "Rīga", "url": "https://www.cv.lv/2"}]
+        out, merged = jobs.dedupe_jobs(rows)
+        self.assertEqual((len(out), merged), (2, 0))
+
+    def test_digest_size_regression_guard(self):
+        rows = []
+        for i in range(300):
+            rows.append(jobs.enrich_job({
+                "canonical_key": f"k{i}", "source": "cv.lv", "id": str(i),
+                "title": f"Senior Python Developer number {i}",
+                "company": f"Company {i} SIA", "location": "Rīga",
+                "url": f"https://www.cv.lv/v/{i}", "salary_min": 3000 + i,
+                "salary_max": 4000 + i, "salary_text": "3000 - 4000",
+                "published": "today", "deadline": "atlikušas 5 dienas",
+                "badge": "NEW", "first_seen": "2026-11-29",
+                "snippet": "x" * 300}, "2026-11-29"))
+        html = jobs.build_html(rows, "2026-11-29")
+        per_row = (len(html) - 30000) / len(rows)
+        print(f"[guard] 300-row digest: {len(html)/1024:.0f} KiB, {per_row:.0f} B/row")
+        # Thresholds reflect worst-case rows (240-char snippet in details):
+        # ~1.0-1.2 kB/row is the designed cost of the interactive markup.
+        # A regression that duplicates row text (like the removed data-search
+        # attribute, +350 B/row) or re-inlines the snippet would blow past these.
+        self.assertLess(len(html), 450 * 1024, "300-row digest should stay under 450 KiB")
+        self.assertLess(per_row, 1350, "per-row markup grew beyond 1350 B")
+
+    def test_jobs_archive_build_idempotent_bytes(self):
+        row = jobs.enrich_job({
+            "canonical_key": "k", "source": "cv.lv", "id": "1",
+            "title": "Python Developer", "company": "Alpha", "location": "Rīga",
+            "url": "https://www.cv.lv/x", "badge": "", "first_seen": "2026-11-29"},
+            "2026-11-29")
+        html = jobs.build_html([row], "2026-11-29")
+        import config as cfg
+        with tempfile.TemporaryDirectory() as tmp:
+            dig = os.path.join(tmp, "digests"); os.makedirs(dig)
+            docs = os.path.join(tmp, "docs"); arch = os.path.join(docs, "archive")
+            os.makedirs(arch)
+            with open(os.path.join(dig, "digest_2026-11-29.html"), "w", encoding="utf-8") as f:
+                f.write("<html><body>flat</body></html>")
+            with open(os.path.join(dig, "jobs_2026-11-29.html"), "w", encoding="utf-8") as f:
+                f.write(html)
+            def build_once():
+                with mock.patch.object(cfg, "DIGEST_DIR", dig),                      mock.patch.object(website, "DOCS_DIR", docs),                      mock.patch.object(website, "ARCHIVE_DIR", arch):
+                    website.build("2026-11-29")
+            build_once()
+            first = {}
+            for root, _, files in os.walk(docs):
+                for fn in files:
+                    fp = os.path.join(root, fn)
+                    first[os.path.relpath(fp, docs)] = open(fp, "rb").read()
+            build_once()
+            for rel, data in first.items():
+                fp = os.path.join(docs, rel)
+                self.assertEqual(open(fp, "rb").read(), data, f"{rel} changed on rebuild")
+

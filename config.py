@@ -424,6 +424,8 @@ JOBS_DIGEST_PREFIX = "jobs_"
 JOB_SOURCE_TIMEOUT_SECONDS = 30
 JOB_MAX_PAGES = 8
 JOB_REQUEST_DELAY_SECONDS = 1
+JOB_RETRY_ATTEMPTS = 2
+JOB_RETRY_BACKOFF_SECONDS = 2
 JOB_SEEN_TTL_DAYS = 90
 JOB_ALLOWED_HOSTS = {"www.cv.lv", "cv.lv", "www.visidarbi.lv", "visidarbi.lv", "www.ss.com", "ss.com", "www.cvmarket.lv", "cvmarket.lv"}
 
@@ -467,7 +469,10 @@ def validate_config(include_paths=True):
             ("PRICE_OUTLIER_Z", 0, False), ("RIDGE_LAMBDA", 0, False),
             ("MAX_CATEGORIES_PER_FIELD", 1, True), ("MIN_CATEGORY_COUNT", 1, True),
             ("PROXIMITY_MAX_KM", 0.1, False),
-            ("NEAR_SCHOOL_RADIUS_KM", 0, False), ("NEAR_SCHOOL_MAX_ROWS", 1, True)):
+            ("NEAR_SCHOOL_RADIUS_KM", 0, False), ("NEAR_SCHOOL_MAX_ROWS", 1, True),
+            ("JOB_SOURCE_TIMEOUT_SECONDS", 1, False), ("JOB_MAX_PAGES", 1, True),
+            ("JOB_REQUEST_DELAY_SECONDS", 0, False), ("JOB_RETRY_ATTEMPTS", 1, True),
+            ("JOB_RETRY_BACKOFF_SECONDS", 0, False), ("JOB_SEEN_TTL_DAYS", 1, True)):
         num(name, lo, integer=integer)
     num("PROXIMITY_WEIGHT", 0, 1)
     num("PROXIMITY_NEAR_POINTS")

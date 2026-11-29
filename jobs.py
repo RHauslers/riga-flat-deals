@@ -8,6 +8,7 @@ import traceback
 from datetime import datetime, timedelta
 
 import config
+import jobs_ui
 import utils
 import web_style
 from scrapers import job_boards
@@ -15,12 +16,191 @@ from scrapers import job_boards
 E = html.escape
 
 
+# Job enrichment vocabularies. Kept explicit/hard-coded so every classifier is
+# reviewable and fixture-testable (1.rule, 2.rule).
+TECH_KEYWORDS = {
+    "Python": ("python", "django", "flask", "fastapi"),
+    "Java": ("java", "spring", "kotlin"),
+    "JavaScript": ("javascript", "typescript", "node", "react", "vue", "angular"),
+    ".NET": (".net", "c#", "aspnet", "asp.net"),
+    "PHP": ("php", "laravel", "symfony"),
+    "DevOps": ("devops", "kubernetes", "docker", "terraform", "aws", "azure", "gcp"),
+    "Data": ("data engineer", "data scientist", "machine learning", "ml", "etl", "power bi"),
+    "QA": ("qa", "test automation", "tester", "cypress", "selenium"),
+    "Security": ("security", "soc", "penetration", "infosec"),
+    "SAP": ("sap", "abap"),
+}
+LOCATION_ALIASES = {
+    "rīga": "Riga", "riga": "Riga", "rigā": "Riga", "riga, centre": "Riga, Centre",
+    "jūrmala": "Jurmala", "jurmala": "Jurmala", "liepāja": "Liepaja", "liepaja": "Liepaja",
+    "valmiera": "Valmiera", "daugavpils": "Daugavpils", "jelgava": "Jelgava",
+}
+SENIORITY_PATTERNS = (
+    ("Intern", ("intern", "internship", "praktik", "trainee")),
+    ("Junior", ("junior", "jaunāk", "entry level", "graduate")),
+    ("Lead", ("lead", "principal", "head of", "director", "team lead")),
+    ("Senior", ("senior", "sr.", "vecāk", "experienced")),
+    ("Mid", ("mid-level", "middle", "intermediate")),
+)
+EMPLOYMENT_PATTERNS = (
+    ("Internship", ("internship", "intern", "prakse", "praktik")),
+    ("Part-time", ("part-time", "part time", "nepilnu slodzi", "nepilns darba laiks")),
+    ("Contract", ("contract", "freelance", "temporary", "project-based")),
+    ("Full-time", ("full-time", "full time", "pilnu slodzi", "pilna slodze")),
+)
+
+
+def normalize_location(location):
+    """Canonical spelling for filter facets while preserving useful detail."""
+    text = " ".join(str(location or "").replace("/", " ").split())
+    if not text:
+        return ""
+    low = text.lower().strip(" ,.")
+    if low in LOCATION_ALIASES:
+        return LOCATION_ALIASES[low]
+    for key, value in sorted(LOCATION_ALIASES.items(), key=lambda kv: -len(kv[0])):
+        if low.startswith(key):
+            return value + text[len(key):]
+    return text[:1].upper() + text[1:]
+
+
+def infer_work_mode(job):
+    """Normalise remote/hybrid/onsite wording, inferring conservatively."""
+    text = " ".join(str(job.get(k, "")) for k in ("work_mode", "location", "title", "snippet")).lower()
+    if "hybrid" in text or "hibrid" in text:
+        return "Hybrid"
+    if "remote" in text or "attālin" in text or "tālm" in text or "work from home" in text:
+        return "Remote"
+    if job.get("work_mode"):
+        mode = str(job.get("work_mode")).strip()
+        return mode[:1].upper() + mode[1:]
+    if "office" in text or "on-site" in text or "onsite" in text or "klātien" in text:
+        return "On-site"
+    return ""
+
+
+def detect_seniority(job):
+    title = str(job.get("title", "")).lower()
+    for label, needles in SENIORITY_PATTERNS:
+        if any(n in title for n in needles):
+            return label
+    return "Mid"
+
+
+def detect_tech(job):
+    text = " ".join(str(job.get(k, "")) for k in ("title", "snippet")).lower()
+    return [label for label, needles in TECH_KEYWORDS.items()
+            if any(n in text for n in needles)]
+
+
+def detect_employment_type(job):
+    text = " ".join(str(job.get(k, "")) for k in ("title", "snippet")).lower()
+    for label, needles in EMPLOYMENT_PATTERNS:
+        if any(n in text for n in needles):
+            return label
+    return ""
+
+
+def detect_language(job):
+    text = " ".join(str(job.get(k, "")) for k in ("title", "snippet")).lower()
+    if any("а" <= c <= "я" or c in "ё" for c in text):
+        return "Russian"
+    if any(c in text for c in "āčēģīķļņšūž") or any(w in text for w in (" darb", "slodz", "prasm", "latvij")):
+        return "Latvian"
+    return "English" if text.strip() else ""
+
+
+def normalise_salary(job):
+    """Add monthly-comparable salary fields without changing displayed text."""
+    lo, hi = job.get("salary_min"), job.get("salary_max")
+    raw = str(job.get("salary_text", "")).lower()
+    factor, period = 1.0, "month"
+    if any(w in raw for w in ("/hour", "per hour", "hourly", "eur/h", "€/h", "stund")):
+        factor, period = 160.0, "hour"
+    elif any(w in raw for w in ("/day", "per day", "daily", "dienā", "diena")):
+        factor, period = 21.0, "day"
+    job["salary_period"] = period
+    job["salary_month_min"] = round(lo * factor) if lo is not None else None
+    job["salary_month_max"] = round(hi * factor) if hi is not None else None
+    return job
+
+
+def parse_job_dates(job, today):
+    """Add coarse numeric sort keys for multilingual relative date labels."""
+    today_d = datetime.strptime(str(today)[:10], "%Y-%m-%d").date()
+
+    def iso_in(text):
+        import re
+        m = re.search(r"(20\d\d)[-.](\d{1,2})[-.](\d{1,2})", text)
+        if not m:
+            return None
+        try:
+            return datetime(int(m.group(1)), int(m.group(2)), int(m.group(3))).date()
+        except ValueError:
+            return None
+
+    def rel_days(text):
+        import re
+        low = text.lower()
+        if any(w in low for w in ("today", "šodien", "sodien")):
+            return 0
+        if any(w in low for w in ("yesterday", "vakar")):
+            return 1
+        m = re.search(r"(\d+)", low)
+        return int(m.group(1)) if m else None
+
+    pub = str(job.get("published", ""))
+    pub_d = iso_in(pub)
+    pub_age = (today_d - pub_d).days if pub_d else rel_days(pub)
+    job["published_age_days"] = pub_age
+    job["published_sort"] = -pub_age if pub_age is not None else -99999
+
+    deadline = str(job.get("deadline", ""))
+    end_d = iso_in(deadline)
+    if end_d:
+        days = (end_d - today_d).days
+    else:
+        days = rel_days(deadline)
+    job["deadline_days"] = days
+    job["deadline_sort"] = days if days is not None else 99999
+    return job
+
+
+def enrich_job(job, today):
+    """Derive filter/facet fields used by the interactive jobs digest."""
+    job = dict(job)
+    job["location_norm"] = normalize_location(job.get("location"))
+    job["work_mode_norm"] = infer_work_mode(job)
+    job["seniority"] = detect_seniority(job)
+    job["tech"] = detect_tech(job)
+    job["employment_type"] = detect_employment_type(job)
+    job["language"] = detect_language(job)
+    normalise_salary(job)
+    parse_job_dates(job, today)
+    return job
+
+
+def enrich_jobs(rows, today):
+    return [enrich_job(j, today) for j in rows]
+
+
+
 def job_key(job):
     return f"{job.get('source')}:{job.get('id')}"
 
 
 def canonical_key(job):
-    base = "|".join([job.get("title", ""), job.get("company", ""), job.get("location", "")])
+    """Repost identity: normalised title + company + primary city.
+
+    The city is the first comma-separated part of the normalized location, so
+    'Rīga', 'riga' and 'Rīga, Latvia' collapse together while genuinely
+    different cities (Riga vs Jurmala) stay separate.
+    """
+    city = normalize_location(job.get("location", "")).split(",")[0].strip()
+    base = "|".join([
+        " ".join(str(job.get("title", "")).split()),
+        " ".join(str(job.get("company", "")).split()),
+        city])
     return utils.slugify(base)[:160]
 
 
@@ -119,62 +299,8 @@ def _row(job, idx):
 
 
 def build_html(jobs, today, errors=None, merged=0):
-    rows = "\n".join(_row(j, i) for i, j in enumerate(jobs))
-    errors = errors or {}
-    banner = ""
-    if errors:
-        banner = "<div class='error-banner'><b>Some job sources failed:</b> " + E("; ".join(f"{k}: {v}" for k, v in sorted(errors.items()))) + "</div>"
-    companies = len({(j.get("company") or "").lower() for j in jobs if j.get("company")})
-    new_count = sum(1 for j in jobs if j.get("badge") == "NEW")
-    sal_count = sum(1 for j in jobs if j.get("salary_min") is not None)
-    table_id = "jobs-table"
-    search_js = """
-<script>
-(function(){
- var q=document.getElementById('job-q'), rows=[].slice.call(document.querySelectorAll('.job-row')), n=document.getElementById('job-count');
- function apply(){var s=(q.value||'').trim().toLowerCase(),shown=0;rows.forEach(function(r){var ok=!s||r.getAttribute('data-search').indexOf(s)>=0;r.style.display=ok?'':'none';if(ok)shown++});n.textContent=shown+' shown';}
- q.addEventListener('input',apply);apply();
-})();
-</script>"""
-    body = f"""
-<h1>IT jobs — {E(today)}</h1>
-{banner}
-<div class='kpis'>
-{web_style.kpi('Open ads', len(jobs))}{web_style.kpi('New today', new_count)}
-{web_style.kpi('Employers', companies)}{web_style.kpi('With salary', sal_count)}
-{web_style.kpi('Merged dupes', merged)}
-</div>
-<div class='card'><b>Search titles, keywords, companies, locations:</b>
-<input id='job-q' type='search' placeholder='python, java, devops, remote, riga…' style='width:100%;padding:9px;margin-top:7px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--fg)'>
-<span class='note' id='job-count'></span></div>
-<div class='card'><table id='{table_id}' data-sortable='1'><tr>
-<th class='sort-th' onclick="sortTable('{table_id}',0)">Title</th>
-<th class='sort-th' onclick="sortTable('{table_id}',1)">Company</th>
-<th class='sort-th' onclick="sortTable('{table_id}',2)">Location</th>
-<th class='sort-th' onclick="sortTable('{table_id}',3)">Mode</th>
-<th class='sort-th' onclick="sortTable('{table_id}',4)">Salary</th>
-<th class='sort-th' onclick="sortTable('{table_id}',5)">Published</th>
-<th class='sort-th' onclick="sortTable('{table_id}',6)">Deadline</th>
-<th class='sort-th' onclick="sortTable('{table_id}',7)">Source</th>
-</tr>{rows}</table></div>
-<p class='note'>Sources: cv.lv, CV Market, VisiDarbi.lv (an aggregator across Latvian job boards) and ss.com programmer vacancies. Click a column header to sort; click again to reverse.</p>
-{search_js}
-"""
-    _summary = E(f"{len(jobs)} open ads, {new_count} new")
-    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
-<title>IT jobs — {E(today)}</title>
-<meta name="digest-summary" content="{_summary}">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" href="data:,">
-{web_style.style_block()}
-<script>
-{web_style.SORT_JS}
-</script>
-</head><body>
-{web_style.THEME_TOGGLE_HTML}
-{web_style.TOP_BTN_HTML}
-{body}
-</body></html>"""
+    """Render the interactive digest; implementation lives in jobs_ui.py."""
+    return jobs_ui.build_html(jobs, today, errors=errors, merged=merged)
 
 
 def save_digest(html_text, today):
@@ -207,6 +333,7 @@ def run(today=None, build_site=True):
     print(f"[jobs] IT jobs scan {today}")
     jobs, errors, counts = scrape_all(today)
     jobs, merged = dedupe_jobs(jobs)
+    jobs = enrich_jobs(jobs, today)
     state = load_state()
     annotate_badges(jobs, state, today)
     jobs.sort(key=lambda j: (j.get("badge") != "NEW", -(j.get("salary_max") or 0), j.get("title", "")))
