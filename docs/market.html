@@ -2,235 +2,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:,">  <!-- no favicon file -> no 404 noise -->
 <title>Riga market — 2026-11-29</title>
-<style>
-:root{
-  --bg:#f1f5f9; --card:#ffffff; --fg:#0f172a; --muted:#5d6b7d; --faint:#93a1b3;
-  --line:#e2e8f0; --line2:#cbd5e1; --th-bg:#f8fafc; --row-alt:#f8fafc;
-  --hover:#eef4fb; --link:#2563eb; --accent:#1d4ed8;
-  --good:#16a34a; --good-bg:#e8f7ee; --bad:#dc2626; --bad-bg:#fdeaea;
-  --warn:#b45309; --warn-bg:#fdf4e3; --warn-line:#ecd9b0;
-  --info-bg:#f4f8fc; --info-line:#d4e0ec;
-  --auction:#7c3aed; --star:#d4a017; --badge-bg:#eef2f7;
-  --radius:10px; --radius-s:6px;
-  --shadow:0 1px 2px rgba(15,23,42,.06),0 1px 3px rgba(15,23,42,.08);
-}
-@media (prefers-color-scheme:dark){
-  :root{
-    --bg:#0d1420; --card:#17202e; --fg:#e2e8f0; --muted:#94a3b8; --faint:#64748b;
-    --line:#2c3a4f; --line2:#3b4c63; --th-bg:#1b2637; --row-alt:#16202f;
-    --hover:#22304a; --link:#6ea8fe; --accent:#93b4fd;
-    --good:#4ade80; --good-bg:#14532d; --bad:#f87171; --bad-bg:#442222;
-    --warn:#fbbf24; --warn-bg:#3a2c12; --warn-line:#57441d;
-    --info-bg:#16233a; --info-line:#2b3f5c;
-    --auction:#a78bfa; --star:#facc15; --badge-bg:#26344a;
-    --shadow:0 1px 2px rgba(0,0,0,.35);
-  }
-}
-/* Manual override: a data-theme attr on <html> beats the OS preference
-   (specificity :root[attr] > :root inside the media query). The light
-   override must re-declare the tokens or a dark-OS user could never
-   switch back. */
-:root[data-theme="dark"]{
-  --bg:#0d1420; --card:#17202e; --fg:#e2e8f0; --muted:#94a3b8; --faint:#64748b;
-  --line:#2c3a4f; --line2:#3b4c63; --th-bg:#1b2637; --row-alt:#16202f;
-  --hover:#22304a; --link:#6ea8fe; --accent:#93b4fd;
-  --good:#4ade80; --good-bg:#14532d; --bad:#f87171; --bad-bg:#442222;
-  --warn:#fbbf24; --warn-bg:#3a2c12; --warn-line:#57441d;
-  --info-bg:#16233a; --info-line:#2b3f5c;
-  --auction:#a78bfa; --star:#facc15; --badge-bg:#26344a;
-  --shadow:0 1px 2px rgba(0,0,0,.35);
-}
-:root[data-theme="light"]{
-  --bg:#f1f5f9; --card:#ffffff; --fg:#0f172a; --muted:#5d6b7d; --faint:#93a1b3;
-  --line:#e2e8f0; --line2:#cbd5e1; --th-bg:#f8fafc; --row-alt:#f8fafc;
-  --hover:#eef4fb; --link:#2563eb; --accent:#1d4ed8;
-  --good:#16a34a; --good-bg:#e8f7ee; --bad:#dc2626; --bad-bg:#fdeaea;
-  --warn:#b45309; --warn-bg:#fdf4e3; --warn-line:#ecd9b0;
-  --info-bg:#f4f8fc; --info-line:#d4e0ec;
-  --auction:#7c3aed; --star:#d4a017; --badge-bg:#eef2f7;
-  --radius:10px; --radius-s:6px;
-  --shadow:0 1px 2px rgba(15,23,42,.06),0 1px 3px rgba(15,23,42,.08);
-}
-*{box-sizing:border-box}
-body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
-  background:var(--bg);color:var(--fg);max-width:1020px;margin:0 auto;
-  padding:0 18px 40px;line-height:1.45;font-size:15px}
-h1,h2{color:var(--accent);font-weight:700;letter-spacing:-.01em}
-h2{font-size:22px;margin:8px 0 4px}
-h3{font-size:16px;color:var(--fg);border-bottom:2px solid var(--line);
-  padding-bottom:6px;margin:26px 0 10px}
-a{color:var(--link);text-decoration:none}
-a:hover{text-decoration:underline}
-p{margin:6px 0}
-hr{border:0;border-top:1px solid var(--line);margin:28px 0 14px}
-.note{color:var(--muted);font-size:12.5px}
-table{border-collapse:collapse;width:100%;font-size:13.5px;
-  margin:4px 0 10px}
-th{position:sticky;top:0;z-index:1;background:var(--th-bg);color:var(--muted);
-  font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;
-  text-align:left;padding:7px 10px;border-bottom:2px solid var(--line2);
-  user-select:none;cursor:default;white-space:nowrap}
-td{padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top;
-  font-variant-numeric:tabular-nums}
-tr:hover>td{background:var(--hover)}
-tr.z>td{background:var(--row-alt)}
-tr.z:hover>td{background:var(--hover)}
-tr:target>td{background:var(--warn-bg)}
-td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
-th.sort-th{cursor:pointer}
-th.sort-th:hover{background:var(--hover);color:var(--fg)}
-th.sort-th::after{content:"\21C5";font-size:10px;color:var(--faint);margin-left:4px;opacity:0}
-th.sort-th:hover::after{opacity:1}
-th.sort-asc::after{content:"\2191";font-size:10px;color:var(--accent);margin-left:4px;opacity:1}
-th.sort-desc::after{content:"\2193";font-size:10px;color:var(--accent);margin-left:4px;opacity:1}
-.scroll-x{overflow-x:auto;-webkit-overflow-scrolling:touch}
-
-/* Cards & status boxes */
-.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
-  padding:14px 16px;margin:14px 0;box-shadow:var(--shadow)}
-.card h3{margin-top:0}
-.card table{margin-bottom:0}
-.box,.info{background:var(--info-bg);border:1px solid var(--info-line);
-  border-radius:var(--radius-s);padding:10px 14px;margin:12px 0}
-.warn,.stale-warning{background:var(--bad-bg);border:1px solid var(--bad);
-  border-radius:var(--radius-s);padding:10px 14px;margin:12px 0}
-.amber{background:var(--warn-bg);border:1px solid var(--warn-line);
-  border-radius:var(--radius-s);padding:10px 14px;margin:12px 0}
-.card.amber{background:var(--warn-bg);border-color:var(--warn-line)}
-.card.err{background:var(--bad-bg);border-color:var(--bad)}
-
-/* Form controls (budget/filter inputs) */
-input,select,button{font:inherit;font-size:13px;color:var(--fg);
-  background:var(--card);border:1px solid var(--line2);
-  border-radius:var(--radius-s);padding:5px 8px}
-input:focus,select:focus{outline:2px solid var(--link);outline-offset:0;
-  border-color:var(--link)}
-button{cursor:pointer}
-button.primary{background:var(--accent);color:#fff;
-  border-color:transparent;font-weight:700}
-button.ghost{background:var(--row-alt);font-weight:700}
-
-/* KPI stat chips */
-.kpis{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
-.kpi{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
-  padding:8px 14px;box-shadow:var(--shadow);min-width:86px}
-.kpi b{display:block;font-size:17px;color:var(--fg);font-variant-numeric:tabular-nums}
-.kpi span{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
-.kpi.warn b{color:var(--warn)} .kpi.bad b{color:var(--bad)} .kpi.good b{color:var(--good)}
-
-/* Badges — rounded pills */
-.badge{display:inline-block;padding:1px 7px;border-radius:999px;font-size:10.5px;
-  font-weight:600;line-height:1.5;white-space:nowrap;vertical-align:1px;
-  background:var(--badge-bg);color:var(--muted)}
-.badge.b-new{background:var(--good-bg);color:var(--good)}
-.badge.b-up{background:var(--bad-bg);color:var(--bad)}
-.badge.b-down{background:var(--good-bg);color:var(--good)}
-.badge.b-end{background:var(--bad-bg);color:var(--bad)}
-.badge.b-ended{background:var(--badge-bg);color:var(--muted)}
-.badge.b-reg{background:var(--warn-bg);color:var(--warn)}
-.badge.b-auction{background:transparent;border:1px solid var(--auction);color:var(--auction)}
-.badge.b-src{border:1px solid var(--line2);color:var(--muted);background:transparent}
-.badge.b-cheap{background:var(--good-bg);color:var(--good)}
-.badge.b-mot{background:var(--warn-bg);color:var(--warn)}
-.badge.b-relist{background:transparent;border:1px solid var(--auction);color:var(--auction)}
-.badge.b-low{background:var(--good-bg);color:var(--good)}
-/* Gearbox circle marker — M/A/? on car spec lines */
-.gbadge{display:inline-flex;align-items:center;justify-content:center;
-  width:15px;height:15px;border-radius:50%;border:1.5px solid var(--accent);
-  color:var(--accent);font-size:9.5px;font-weight:700;line-height:1;
-  vertical-align:-2px;margin-right:4px}
-.gbadge.gb-a{border-color:var(--good);color:var(--good)}
-.gbadge.gb-unknown{border-color:var(--faint);color:var(--faint)}
-/* In-page section jump nav (chip row above the digest sections) */
-.secnav{margin:4px 0 14px;font-size:12px;color:var(--faint)}
-.secnav a{display:inline-block;padding:2px 9px;margin:2px 3px 2px 0;
-  border:1px solid var(--line2);border-radius:999px;color:var(--link);
-  text-decoration:none;background:var(--card)}
-.secnav a:hover{border-color:var(--accent);color:var(--accent)}
-/* Dark-mode manual toggle — fixed corner button */
-.theme-toggle{position:fixed;top:10px;right:12px;z-index:60;width:34px;
-  height:34px;border-radius:50%;border:1px solid var(--line2);
-  background:var(--card);color:var(--fg);font-size:16px;line-height:1;
-  cursor:pointer;box-shadow:var(--shadow);padding:0}
-.theme-toggle:hover{border-color:var(--accent);color:var(--accent)}
-/* Back-to-top — appears after scrolling, bottom-right corner */
-.top-btn{position:fixed;bottom:14px;right:12px;z-index:60;width:34px;
-  height:34px;border-radius:50%;border:1px solid var(--line2);
-  background:var(--card);color:var(--fg);font-size:15px;line-height:1;
-  cursor:pointer;box-shadow:var(--shadow);padding:0;display:none}
-.top-btn:hover{border-color:var(--accent);color:var(--accent)}
-/* Leaflet tiles follow dark mode (OSM has no dark tile set — the
-   standard invert+hue-rotate trick keeps roads/labels readable) */
-[data-theme="dark"] .leaflet-tile{filter:invert(1) hue-rotate(180deg)
-  brightness(.9) saturate(.7)}
-@media (prefers-color-scheme:dark){
-  :root:not([data-theme="light"]) .leaflet-tile{
-    filter:invert(1) hue-rotate(180deg) brightness(.9) saturate(.7)}}
-/* Print: content only — nav, toggles, buttons and controls go away */
-@media print{
-  .site-nav,.secnav,.theme-toggle,.top-btn,.watch-star,.watch-remove,
-  select,input,button{display:none!important}
-  .card,.box{box-shadow:none;border:1px solid #ccc}
-  a{color:#000;text-decoration:none}}
-.delta-up{color:var(--bad)} .delta-down{color:var(--good)}
-
-/* Watchlist star */
-.watch-star{cursor:pointer;border:0;background:none;font-size:15px;color:var(--star);
-  padding:0 2px;opacity:.75}
-.watch-star:hover{opacity:1;transform:scale(1.15)}
-.watch-star.on{opacity:1}
-
-/* Site nav pills (website.py _nav_html) */
-.site-nav{margin:0 0 18px}
-.site-nav a{display:inline-block;padding:7px 16px;margin-right:6px;border-radius:999px;
-  text-decoration:none;font-size:13.5px;font-weight:600;
-  background:var(--card);color:var(--accent);border:1px solid var(--line)}
-.site-nav a:hover{background:var(--hover);text-decoration:none}
-.site-nav a.on{background:var(--accent);color:#fff;border-color:var(--accent)}
-.site-nav a.on:hover{filter:brightness(1.08)}
-.daynav{font-size:12px;margin:2px 0 12px;color:var(--faint)}
-.daynav a{color:var(--link);text-decoration:none;padding:1px 6px}
-.daynav a:hover{text-decoration:underline}
-.daynav .cur{font-weight:600;color:var(--fg);padding:0 6px}
-.daynav .off{color:var(--faint);padding:1px 6px}
-
-/* Archive coverage strip cells */
-.cov-cell{display:inline-block;width:14px;height:14px;margin-right:3px;
-  border-radius:3px;vertical-align:middle}
-.cov-both{background:var(--good)} .cov-one{background:var(--warn)}
-.cov-none{background:var(--bad)}
-
-/* Details/summary */
-details{border-radius:var(--radius-s)}
-details>summary{cursor:pointer;list-style:none}
-details>summary::-webkit-details-marker{display:none}
-details>summary::before{content:"\25B8";display:inline-block;margin-right:6px;
-  color:var(--faint);transition:transform .15s}
-details[open]>summary::before{transform:rotate(90deg)}
-
-/* Flat map (Leaflet) */
-#map-container{margin:20px 0;border:1px solid var(--line);border-radius:var(--radius);
-  overflow:hidden;box-shadow:var(--shadow)}
-#map-container .map-header{padding:10px 14px;background:var(--accent);color:#fff;
-  font-size:13px;font-weight:600;letter-spacing:.02em}
-#map-container #map{width:100%;height:400px}
-.school-label{background:none;border:none;color:var(--bad);font-weight:bold;
-  font-size:12px;text-shadow:0 1px 2px #fff,0 -1px 2px #fff,1px 0 2px #fff,-1px 0 2px #fff}
-
-/* Price-timeline subrows */
-.timeline-row td{border-top:none;background:var(--row-alt);font-size:11.5px;
-  line-height:1.6;color:var(--muted);padding:6px 10px}
-
-/* Accessibility & small screens */
-a:focus-visible,.watch-star:focus-visible,th.sort-th:focus-visible,
-summary:focus-visible{outline:2px solid var(--link);outline-offset:2px;border-radius:2px}
-@media (prefers-reduced-motion:reduce){*{transition:none!important}}
-@media (max-width:720px){
-  body{padding:0 10px 30px;font-size:14px}
-  th,td{padding:6px 7px}
-  .kpi{min-width:70px;padding:6px 10px}
-}
-.mtabs{display:flex;gap:8px;margin:4px 0 18px}.mtab{padding:7px 18px;border:1px solid var(--line);background:var(--card);color:var(--accent);border-radius:999px;cursor:pointer;font-weight:600;font-size:13.5px}.mtab:hover{background:var(--hover)}.mtab-on{background:var(--accent);color:#fff;border-color:var(--accent)}</style><script>(function(){try{var t=localStorage.getItem('fs_theme');if(t)document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<link rel="stylesheet" href="assets/site.22d5d4b7bfbe.css"><style>.mtabs{display:flex;gap:8px;margin:4px 0 18px}.mtab{padding:7px 18px;border:1px solid var(--line);background:var(--card);color:var(--accent);border-radius:999px;cursor:pointer;font-weight:600;font-size:13.5px}.mtab:hover{background:var(--hover)}.mtab-on{background:var(--accent);color:#fff;border-color:var(--accent)}</style><script>(function(){try{var t=localStorage.getItem('fs_theme');if(t)document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
 <script>// Click-to-sort table headers. Timeline rows stay attached to their
 // parent row (the flat digest interleaves them; tables without
 // .timeline-row elements are unaffected).
@@ -275,9 +47,24 @@ function sortTable(tableId, colIdx) {
     }
   }
 }
+
+// Keyboard access: sortable headers become focusable buttons that react to
+// Enter/Space. Progressive enhancement — mouse onclick keeps working either way.
+document.addEventListener('DOMContentLoaded', function() {
+  document.querySelectorAll('th.sort-th').forEach(function(th) {
+    if (!th.hasAttribute('tabindex')) th.setAttribute('tabindex', '0');
+    if (!th.hasAttribute('role')) th.setAttribute('role', 'button');
+    th.addEventListener('keydown', function(ev) {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        th.click();
+      }
+    });
+  });
+});
 </script>
 </head><body>
-<style>.site-nav{margin:0 0 18px}.site-nav a{display:inline-block;padding:7px 16px;margin-right:6px;border-radius:999px;text-decoration:none;font-size:13.5px;font-weight:600;background:var(--card,#fff);color:var(--accent,#1d4ed8);border:1px solid var(--line,#e2e8f0)}.site-nav a:hover{background:var(--hover,#eef4fb);text-decoration:none}.site-nav a.on{background:var(--accent,#1d4ed8);color:#fff;border-color:var(--accent,#1d4ed8)}.daynav{font-size:12px;margin:2px 0 12px;color:var(--faint,#94a3b8)}.daynav a{color:var(--link,#2563eb);text-decoration:none;padding:1px 6px}.daynav a:hover{text-decoration:underline}.daynav .cur{font-weight:600;color:var(--fg,#0f172a);padding:0 6px}.daynav .off{color:var(--faint,#94a3b8);padding:1px 6px}</style><nav class="site-nav" aria-label="Sections"><a href="index.html">Flats</a><a href="cars.html">Cars</a><a href="market.html" class='on' aria-current="page">Market</a><a href="archive.html">Archive</a></nav>
+<style>.site-nav{margin:0 0 18px}.site-nav a{display:inline-block;padding:7px 16px;margin-right:6px;border-radius:999px;text-decoration:none;font-size:13.5px;font-weight:600;background:var(--card,#fff);color:var(--accent,#1d4ed8);border:1px solid var(--line,#e2e8f0)}.site-nav a:hover{background:var(--hover,#eef4fb);text-decoration:none}.site-nav a.on{background:var(--accent,#1d4ed8);color:#fff;border-color:var(--accent,#1d4ed8)}.daynav{font-size:12px;margin:2px 0 12px;color:var(--faint,#94a3b8)}.daynav a{color:var(--link,#2563eb);text-decoration:none;padding:1px 6px}.daynav a:hover{text-decoration:underline}.daynav .cur{font-weight:600;color:var(--fg,#0f172a);padding:0 6px}.daynav .off{color:var(--faint,#94a3b8);padding:1px 6px}</style><nav class="site-nav" aria-label="Sections"><a href="index.html">Flats</a><a href="cars.html">Cars</a><a href="jobs.html">IT jobs</a><a href="market.html" class='on' aria-current="page">Market</a><a href="archive.html">Archive</a></nav>
 
 <button type="button" id="theme-toggle" class="theme-toggle"
 title="Toggle dark/light (your choice is remembered)">&#9790;</button>

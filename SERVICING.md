@@ -1,6 +1,6 @@
 # SERVICING — Flat_Searcher
 
-Last updated: 2026-11-29 18:28
+Last updated: 2026-11-29 18:36
 
 Living document. Updated after each Devin session. Read this first.
 
@@ -17,13 +17,10 @@ Living document. Updated after each Devin session. Read this first.
   shared assets, lockfile/CI audit, jobs tab), but god-function extraction
   of notifier.py/car_digest.py/website.py and parts of the deeper
   test-hardening list are still open. Do not claim /improve is complete.
-- CRITICAL local-dev hazard (recurring): any real `website.build()` /
-  `jobs.run()` / `main.run()` on this machine prunes tracked October
-  digests because the machine clock (2026-11-29) is ~30 days ahead of the
-  real data (2026-10-31) and ARCHIVE_KEEP_DAYS=30. It happened twice this
-  session; files were restored via git checkout both times. To run builds
-  locally without mass deletions, monkeypatch:
-  `website.prune_old_digests = lambda *a, **k: None` before build/run.
+- local-dev hazard (RESOLVED 2026-11-29): the machine clock is real and
+  production prunes intentionally — after the origin/main merge the local
+  checkout is date-aligned, so plain builds are safe again. The warning in
+  the changelog explains the full history.
 - Another staleness trap: a long-running scrape process uses the code as of
   its import time; editing jobs_ui.py mid-scrape means the digest embeds
   STALE inline JS, which then fails the exact-match externalization
@@ -34,6 +31,20 @@ Living document. Updated after each Devin session. Read this first.
 
 ## Changelog
 
+- 2026-11-29 18:36 — integrated with origin/main and pushed. IMPORTANT correction
+  to earlier entries: the machine clock is REAL (production GitHub Actions
+  run daily — remote had fresh digests through 2026-11-29). The October
+  digest pruning was intentional production retention, not a clock artifact;
+  the merge accepted production's deletions (files remain in git history).
+  Push was initially rejected because remote had 30+ daily-scrape commits;
+  merged with zero code conflicts (remote changes were 100% generated data).
+  Resolution: accepted pruning deletions, took remote live pages, kept
+  externalized 10-31 archive copies, then rebuilt locally — docs now host
+  the fresh 2026-11-29 flat/car digests with externalized assets and correct
+  cross-month daynav. Post-merge verification: 315 tests OK, jobs smoke
+  SMOKE OK, index.html serves today's digest. The local-dev prune warning
+  in the handoff above is thereby obsolete for normal use — pruning is only
+  a hazard if the local checkout is stale vs the real calendar date.
 - 2026-11-29 18:28 — /iterate 50 batch COMPLETE.
   Grouped implementation of all 50 contract items on the Jobs tab:
   enrichment (normalised location/work-mode/seniority/tech/employment/

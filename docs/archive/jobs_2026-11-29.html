@@ -4,7 +4,53 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="../assets/site.22d5d4b7bfbe.css"><script>(function(){try{var t=localStorage.getItem('fs_theme');if(t)document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
-<script src="../assets/sort.c7acd5bdf958.js" defer></script>
+<script>
+// Click-to-sort table headers. Timeline rows stay attached to their
+// parent row (the flat digest interleaves them; tables without
+// .timeline-row elements are unaffected).
+var sortState = {};
+function sortTable(tableId, colIdx) {
+  var table = document.getElementById(tableId);
+  if (!table) return;
+  var ths = table.querySelectorAll('th.sort-th');
+  ths.forEach(function(th) { th.classList.remove('sort-asc','sort-desc'); });
+  var rows = Array.from(table.querySelectorAll('tr')).slice(1);
+  var groups = [];
+  for (var i = 0; i < rows.length; i++) {
+    if (rows[i].classList.contains('timeline-row')) {
+      if (groups.length) groups[groups.length-1].push(rows[i]);
+    } else {
+      groups.push([rows[i]]);
+    }
+  }
+  var key = tableId + '_' + colIdx;
+  sortState[key] = !sortState[key];
+  var asc = sortState[key];
+  var clickedTh = table.querySelectorAll('th')[colIdx];
+  if (clickedTh) clickedTh.classList.add(asc ? 'sort-asc' : 'sort-desc');
+  groups.sort(function(a, b) {
+    var ca = a[0].children && a[0].children[colIdx];
+    var cb = b[0].children && b[0].children[colIdx];
+    if (!ca || !cb) return 0;
+    var va = ca.getAttribute('data-sort');
+    var vb = cb.getAttribute('data-sort');
+    if (va === null) va = ca.textContent || '';
+    if (vb === null) vb = cb.textContent || '';
+    va = String(va).trim(); vb = String(vb).trim();
+    var na = parseFloat(va), nb = parseFloat(vb);
+    if (!isNaN(na) && !isNaN(nb) && /^-?\d+(\.\d+)?$/.test(va) && /^-?\d+(\.\d+)?$/.test(vb)) {
+      return asc ? na - nb : nb - na;
+    }
+    return asc ? va.localeCompare(vb) : vb.localeCompare(va);
+  });
+  for (var g = 0; g < groups.length; g++) {
+    for (var r = 0; r < groups[g].length; r++) {
+      table.appendChild(groups[g][r]);
+    }
+  }
+}
+
+</script>
 </head><body>
 <style>.site-nav{margin:0 0 18px}.site-nav a{display:inline-block;padding:7px 16px;margin-right:6px;border-radius:999px;text-decoration:none;font-size:13.5px;font-weight:600;background:var(--card,#fff);color:var(--accent,#1d4ed8);border:1px solid var(--line,#e2e8f0)}.site-nav a:hover{background:var(--hover,#eef4fb);text-decoration:none}.site-nav a.on{background:var(--accent,#1d4ed8);color:#fff;border-color:var(--accent,#1d4ed8)}.daynav{font-size:12px;margin:2px 0 12px;color:var(--faint,#94a3b8)}.daynav a{color:var(--link,#2563eb);text-decoration:none;padding:1px 6px}.daynav a:hover{text-decoration:underline}.daynav .cur{font-weight:600;color:var(--fg,#0f172a);padding:0 6px}.daynav .off{color:var(--faint,#94a3b8);padding:1px 6px}</style><nav class="site-nav" aria-label="Sections"><a href="../index.html">Flats</a><a href="../cars.html">Cars</a><a href="../jobs.html" class='on' aria-current="page">IT jobs</a><a href="../market.html">Market</a><a href="../archive.html">Archive</a></nav>
 <div class='daynav'><span class='off'>&larr; —</span><span class='cur'>2026-11-29</span><a href='../jobs.html'>latest &rarr;</a></div>
