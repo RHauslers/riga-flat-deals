@@ -71,11 +71,10 @@ def infer_work_mode(job):
         return "Hybrid"
     if "remote" in text or "attālin" in text or "tālm" in text or "work from home" in text:
         return "Remote"
-    if job.get("work_mode"):
-        mode = str(job.get("work_mode")).strip()
-        return mode[:1].upper() + mode[1:]
     if "office" in text or "on-site" in text or "onsite" in text or "klātien" in text:
         return "On-site"
+    # Unknown free text (e.g. ss.com working-time schedules like 'Workingdays
+    # 9-17') is not a work mode — better an empty facet than a garbage one.
     return ""
 
 
@@ -102,23 +101,47 @@ def detect_employment_type(job):
 
 
 def detect_language(job):
+    """Dominant script wins; ss.com poster tags ([Lv]/[Ru]/[En]) break ties.
+
+    Counting beats any-Cyrillic-wins because many Latvian ads carry a short
+    Russian translation in the title ('programmētājs / Программист').
+    """
+    hint = str(job.get("language_hint", "")).lower()
     text = " ".join(str(job.get(k, "")) for k in ("title", "snippet")).lower()
-    if any("а" <= c <= "я" or c in "ё" for c in text):
+    cyr = sum(1 for c in text if "а" <= c <= "я" or c == "ё")
+    latv = sum(1 for c in text if c in "āčēģīķļņšūž")
+    latin = sum(1 for c in text if "a" <= c <= "z") + latv
+    if cyr and cyr > latin:
         return "Russian"
-    if any(c in text for c in "āčēģīķļņšūž") or any(w in text for w in (" darb", "slodz", "prasm", "latvij")):
+    if cyr and hint == "ru":
+        return "Russian"
+    if latv or hint == "lv" or any(w in text for w in (" darb", "slodz", "prasm", "latvij")):
         return "Latvian"
+    if hint == "ru":
+        return "Russian"
     return "English" if text.strip() else ""
 
 
 def normalise_salary(job):
-    """Add monthly-comparable salary fields without changing displayed text."""
+    """Add monthly-comparable salary fields without changing displayed text.
+
+    Period detection order matters: yearly/monthly markers win over the
+    generic 'diena' substring, and Latvian inflections (gadā/gada, stundā,
+    dienā) are covered. Net-vs-gross is not converted (tax-dependent).
+    """
     lo, hi = job.get("salary_min"), job.get("salary_max")
     raw = str(job.get("salary_text", "")).lower()
     factor, period = 1.0, "month"
-    if any(w in raw for w in ("/hour", "per hour", "hourly", "eur/h", "€/h", "stund")):
+    if any(w in raw for w in ("/gadā", "/gada", "gadā ", "gada ", "per year",
+                              "yearly", "annual", "/year", "/yr")):
+        factor, period = 1.0 / 12.0, "year"
+    elif any(w in raw for w in ("/hour", "per hour", "hourly", "eur/h",
+                                "€/h", "stund")):
         factor, period = 160.0, "hour"
     elif any(w in raw for w in ("/day", "per day", "daily", "dienā", "diena")):
         factor, period = 21.0, "day"
+    elif any(w in raw for w in ("/week", "weekly", "per week", "nedēļ")):
+        factor, period = 52.0 / 12.0, "week"
     job["salary_period"] = period
     job["salary_month_min"] = round(lo * factor) if lo is not None else None
     job["salary_month_max"] = round(hi * factor) if hi is not None else None
@@ -189,6 +212,26 @@ def job_key(job):
     return f"{job.get('source')}:{job.get('id')}"
 
 
+LEGAL_SUFFIXES = ("sia", "as", "ik", "gmbh", "ltd", "ou", "oü", "akf", "bf")
+
+
+def normalize_company_key(company):
+    """Punctuation/legal-form-insensitive company key for dedupe+grouping.
+
+    'Ubiquiti (Latvia) SIA', 'Ubiquiti (Latvia), SIA' and 'Ubiquiti (Latvia)'
+    all collapse together; trailing legal suffixes (SIA/AS/AKF...) are
+    stripped repeatedly since sources include them inconsistently.
+    """
+    import re as _re
+    text = " ".join(str(company or "").lower().split())
+    text = _re.sub(r"[,.;]", "", text)
+    text = utils.strip_diacritics(text)
+    words = text.split()
+    while words and words[-1] in LEGAL_SUFFIXES:
+        words.pop()
+    return " ".join(words)
+
+
 def canonical_key(job):
     """Repost identity: normalised title + company + primary city.
 
@@ -199,7 +242,7 @@ def canonical_key(job):
     city = normalize_location(job.get("location", "")).split(",")[0].strip()
     base = "|".join([
         " ".join(str(job.get("title", "")).split()),
-        " ".join(str(job.get("company", "")).split()),
+        normalize_company_key(job.get("company", "")),
         city])
     return utils.slugify(base)[:160]
 

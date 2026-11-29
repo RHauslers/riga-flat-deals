@@ -212,16 +212,36 @@ def parse_ss_com(html, base_url=SS_PROGRAMMER_URL):
         main = cells[2] if len(cells) > 2 else tr
         region = main.select_one(".ads_region")
         company = cells[3].get_text(" ", strip=True) if len(cells) > 3 else ""
-        mode = cells[4].get_text(" ", strip=True) if len(cells) > 4 else ""
-        title = _clean(a.get_text(" ", strip=True))
-        # ss.com rows show the beginning of the ad directly under the title.
+        # cells[4] is the poster's free-text work-time entry ("Workingdays
+        # 9-17", "Mixed 10-20") — a schedule, not a remote/hybrid mode.
+        schedule = cells[4].get_text(" ", strip=True) if len(cells) > 4 else ""
+        # ss.com does not separate title from body for these ads: the anchor
+        # holds the first ad line(s) with literal newlines, truncated mid-word
+        # at ~88 chars. Split at the first line break — leading line is the
+        # closest thing to a title, the rest is body snippet text.
+        raw = a.get_text()
+        lines = [ln.strip() for ln in re.split(r"\r\n|\r|\n", raw) if ln.strip()]
+        title = _clean(lines[0]) if lines else _clean(raw)
+        # Leading [Lv]/[Ru]/[En] poster language tags are structured data,
+        # not title text (the opening bracket is often missing on ss.com).
+        lang_tag = ""
+        tm = re.match(r"^\[?(lv|ru|en|eng|rus|lat)\][\s:.-]*", title, re.I)
+        if tm:
+            lang_tag = tm.group(1).lower()[:2]
+            title = title[tm.end():].strip() or title
+        body = _clean(" ".join(lines[1:]))
         row_text = _clean(main.get_text(" ", strip=True))
-        snippet = row_text
-        out.append(_job(
+        snippet = body or row_text
+        if schedule:
+            snippet = (snippet + " · Schedule: " + schedule).strip(" ·")
+        row = _job(
             "ss.com", idm.group(1) if idm else (tr.get("id") or href),
             title, href, company=company,
             location=region.get_text(" ", strip=True) if region else "",
-            work_mode=mode, snippet=snippet))
+            snippet=snippet)
+        if lang_tag:
+            row["language_hint"] = lang_tag
+        out.append(row)
     return out
 
 

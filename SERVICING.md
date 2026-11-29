@@ -1,6 +1,6 @@
 # SERVICING — Flat_Searcher
 
-Last updated: 2026-11-29 18:36
+Last updated: 2026-11-29 19:03
 
 Living document. Updated after each Devin session. Read this first.
 
@@ -30,6 +30,8 @@ Living document. Updated after each Devin session. Read this first.
   project's automated browser smoke test (requires playwright chromium).
 
 ## Changelog
+
+- 2026-11-29 19:03 — Visual-audit fix batch (3h continuous improvement session, part 1): fixed yearly/weekly salary normalization in jobs (€/gadā was treated as monthly — a €97k/year director salary displayed as €97k/month); rewrote ss.com job parsing (newline-split titles from ad-body blobs, schedule no longer masquerades as work mode, [Lv]/[Ru]/[En] language tags extracted); language detection now uses explicit hints; company canonicalization strips punctuation/legal-suffix variants (Ubiquiti "..., SIA" vs "... SIA" duplicates merged — cross-source dedupe improved 19→26 merged); top-employer grouping uses same normalization. **city24.lv root cause found: datacenter-IP blocking on GitHub runners, parser fine locally — rewrote with direct-API fast path (no X-Anon-Token needed, plain requests, repeat-page detection) + Playwright fallback; 22 sale + 6 rent verified.** Fixed hide-reposts filter (silent str.replace no-op had left rowVisible without the check — lesson: assert patches land); hide-seen semantics now badge-based (hides rows neither NEW nor CHANGED); employer quick-filter strings strip trailing punctuation; jobs table wrapped in .scroll-x for mobile horizontal scroll. Full suite green.
 
 - 2026-11-29 18:36 — integrated with origin/main and pushed. IMPORTANT correction
   to earlier entries: the machine clock is REAL (production GitHub Actions

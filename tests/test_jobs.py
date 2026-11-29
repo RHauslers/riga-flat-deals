@@ -215,6 +215,50 @@ class TestJobPipeline(unittest.TestCase):
         self.assertNotIn("evil.example", html)
         self.assertIn("<tr class='job-row'", html)
 
+    def test_yearly_salary_normalised_to_monthly(self):
+        row = jobs.normalise_salary({"salary_min": 16000, "salary_max": 19000,
+                                     "salary_text": "16000 - 19000 €/gadā bruto"})
+        self.assertEqual(row["salary_period"], "year")
+        self.assertEqual(row["salary_month_min"], 1333)
+        self.assertEqual(row["salary_month_max"], 1583)
+
+    def test_ss_title_split_from_body_and_language_tag(self):
+        html = ("<table><tr id='tr_1'><td></td><td></td><td class='msg2'><div class='d1'>"
+                "<a class='am' href='/msg/en/work/are-required/programmer/abc.html'>"
+                "1С programmētājs / Программист 1С \r\n\r\nAicinām darbā</a></div>"
+                "<div class='ads_region'>Riga</div></td><td><b>X SIA</b></td>"
+                "<td>Workingdays 9-17</td></tr>"
+                "<tr id='tr_2'><td></td><td></td><td class='msg2'><div class='d1'>"
+                "<a class='am' href='/msg/en/work/are-required/programmer/def.html'>"
+                "[Lv] Sveiki teksts</a></div></td><td></td><td></td></tr></table>")
+        rows = job_boards.parse_ss_com(html)
+        self.assertEqual(rows[0]["title"], "1С programmētājs / Программист 1С")
+        self.assertIn("Aicinām darbā", rows[0]["snippet"])
+        self.assertIn("Schedule: Workingdays 9-17", rows[0]["snippet"])
+        self.assertEqual(rows[0].get("work_mode"), "")
+        self.assertEqual(rows[1]["title"], "Sveiki teksts")
+        self.assertEqual(rows[1]["language_hint"], "lv")
+
+    def test_schedule_text_is_not_a_work_mode(self):
+        row = jobs.enrich_job({"title": "Programmētājs", "work_mode": "",
+                               "snippet": "Schedule: Workingdays 9-17"}, "2026-11-29")
+        self.assertEqual(row["work_mode_norm"], "")
+
+    def test_company_key_merges_punctuation_and_legal_variants(self):
+        a = {"title": "Dev", "company": "Ubiquiti (Latvia) SIA", "location": "Riga"}
+        b = {"title": "Dev", "company": "Ubiquiti (Latvia), SIA", "location": "Rīga"}
+        self.assertEqual(jobs.canonical_key(a), jobs.canonical_key(b))
+        c = dict(b, company="Redwire Defense Tech Riga")
+        d = dict(b, company="Redwire Defense Tech Riga, SIA")
+        self.assertEqual(jobs.canonical_key(c), jobs.canonical_key(d))
+
+    def test_majority_script_language_detection(self):
+        mixed = {"title": "1С programmētājs / Программист 1С",
+                 "snippet": "Aicinām darbā 1C programmētāju. Pienākumi: uzturēt sistēmas"}
+        self.assertEqual(jobs.detect_language(mixed), "Latvian")
+        ru = {"title": "Требуется программист", "snippet": "работа в офисе полный день"}
+        self.assertEqual(jobs.detect_language(ru), "Russian")
+
     def test_error_banner_surfaces_source_failures(self):
         html = jobs.build_html([], "2026-11-29",
                                errors={"cv.lv": "boom", "ss.com": "timeout"})

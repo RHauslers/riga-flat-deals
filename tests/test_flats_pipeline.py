@@ -1466,6 +1466,56 @@ class TestColdReviewFixes(unittest.TestCase):
             city24._scrape_deal_type(pw, "sale")
         browser.close.assert_called_once()
 
+    def test_city24_api_path_paginates_and_stops_on_repeat(self):
+        from scrapers import city24
+        item = {"id": 1, "friendly_id": 9, "price": 100000, "property_size": 50,
+                "room_count": 2, "price_per_unit": 2000,
+                "address": {"district_name": "Zolitude", "street_name": "X iela",
+                            "house_number": "1", "city_name": "Riga"},
+                "attributes": {"FLOOR": 2, "TOTAL_FLOORS": 5},
+                "project": {}, "slogans": [], "date_published": "x"}
+        page1 = [dict(item, id=100 + i) for i in range(50)]
+        calls = []
+
+        class Resp:
+            def __init__(self, payload):
+                self._p = payload
+            def raise_for_status(self):
+                pass
+            def json(self):
+                return self._p
+
+        def fake_get(url, headers=None, timeout=None):
+            calls.append(url)
+            return Resp(page1 if "page=1" in url else page1)  # page 2 repeats
+
+        with mock.patch.object(city24.requests, "get", side_effect=fake_get),              mock.patch.object(city24.time, "sleep", return_value=None):
+            rows = city24._scrape_deal_type_api("sale")
+        self.assertIsNotNone(rows)
+        self.assertEqual(len(calls), 2, "second page is all repeats -> stop")
+        self.assertEqual(len(rows), 50)
+        self.assertEqual(rows[0]["district"], "Zolitude")
+
+    def test_city24_api_failure_returns_none_for_browser_fallback(self):
+        from scrapers import city24
+        import requests as rq
+        with mock.patch.object(city24.requests, "get",
+                               side_effect=rq.ConnectionError("down")):
+            self.assertIsNone(city24._scrape_deal_type_api("sale"))
+
+    def test_city24_api_empty_page_is_empty_result_not_fallback(self):
+        from scrapers import city24
+
+        class Resp:
+            def raise_for_status(self):
+                pass
+            def json(self):
+                return []
+
+        with mock.patch.object(city24.requests, "get", return_value=Resp()):
+            rows = city24._scrape_deal_type_api("sale")
+        self.assertEqual(rows, [], "empty-but-successful scan must not fall back")
+
     def test_row_builders_share_output_shape(self):
         # _still_row_html must render the same cells as _main_row_html
         # minus the Status cell.

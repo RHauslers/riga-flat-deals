@@ -76,6 +76,7 @@ function rowVisible(r,st){
  if(max!==null&&(lo===null||lo>max))return false;
  if(st.newOnly&&r.getAttribute('data-new')!=='1')return false;
  if(st.hideSeen&&r.getAttribute('data-seen-before')==='1')return false;
+ if(st.hideReposts&&r.getAttribute('data-reposted')==='1')return false;
  if(st.favOnly&&!favs[r.getAttribute('data-key')])return false;
  return true;
 }
@@ -219,7 +220,7 @@ def _row(job, idx, today):
                    + " · ".join(detail_bits) + "</span></details>")
     key = E(job.get("canonical_key") or f"{job.get('source')}:{job.get('id')}", quote=True)
     first_seen = str(job.get("first_seen") or today)
-    seen_before = "1" if first_seen < str(today) else "0"
+    seen_before = "1" if job.get("badge") not in ("NEW", "CHANGED") else "0"
     attrs = {
         "source": job.get("source", ""), "mode": job.get("work_mode_norm", ""),
         "seniority": job.get("seniority", ""), "tech": "|".join(tech),
@@ -305,10 +306,36 @@ def _summary_sections_html(jobs):
     new_rows = [j for j in jobs if j.get("badge") == "NEW"]
     closing = sorted((j for j in jobs if j.get("deadline_days") is not None and j.get("deadline_days") >= 0),
                      key=lambda j: j.get("deadline_days", 99999))
-    employers = Counter((j.get("company") or "").strip() for j in jobs if j.get("company"))
+    # Group punctuation/legal-form variants of the same employer together
+    # ('Ubiquiti (Latvia) SIA' vs 'Ubiquiti (Latvia), SIA'); display the most
+    # frequent raw variant, filter by it minus trailing legal tokens so the
+    # substring search hits every variant.
+    import jobs as _jobs_mod
+    grouped = {}
+    for j in jobs:
+        raw = (j.get("company") or "").strip()
+        if not raw:
+            continue
+        key = _jobs_mod.normalize_company_key(raw)
+        slot = grouped.setdefault(key, {"count": 0, "forms": Counter()})
+        slot["count"] += 1
+        slot["forms"][raw] += 1
+    employers = Counter()
+    display = {}
+    for key, slot in grouped.items():
+        form = slot["forms"].most_common(1)[0][0]
+        employers[form] = slot["count"]
+        display[form] = form
     sources = Counter(j.get("source") or "unknown" for j in jobs)
+
+    def _search_form(name):
+        words = name.split()
+        while words and words[-1].strip(",.").lower() in _jobs_mod.LEGAL_SUFFIXES:
+            words.pop()
+        return (" ".join(words) or name).strip(",. ") or name
+
     employer_bits = "".join(
-        f"<button type='button' class='job-company-filter' data-company='{E(name, quote=True)}' "
+        f"<button type='button' class='job-company-filter' data-company='{E(_search_form(name), quote=True)}' "
         f"title='Filter to this employer'>{E(name)} ({n})</button> "
         for name, n in employers.most_common(10))
     source_bits = " · ".join(f"{E(src)} {n}" for src, n in sorted(sources.items()))
@@ -337,7 +364,7 @@ def build_html(jobs, today, errors=None, merged=0):
 {banner}
 {_summary_sections_html(jobs)}
 {_filter_panel_html(jobs)}
-<div class='card'><table id='{TABLE_ID}' data-sortable='1'><tr>
+<div class='card'><div class='scroll-x'><table id='{TABLE_ID}' data-sortable='1'><tr>
 <th class='sort-th' onclick="sortTable('{TABLE_ID}',0)">Title</th>
 <th class='sort-th' onclick="sortTable('{TABLE_ID}',1)">Company</th>
 <th class='sort-th' onclick="sortTable('{TABLE_ID}',2)">Location</th>
@@ -346,7 +373,7 @@ def build_html(jobs, today, errors=None, merged=0):
 <th class='sort-th' onclick="sortTable('{TABLE_ID}',5)">Published</th>
 <th class='sort-th' onclick="sortTable('{TABLE_ID}',6)">Deadline</th>
 <th class='sort-th' onclick="sortTable('{TABLE_ID}',7)">Source</th>
-</tr>{rows}</table>
+</tr>{rows}</table></div>
 <div id='job-empty' class='note' style='display:none;padding:12px'>No jobs match the active filters. Try Reset or broadening the search.</div></div>
 <p class='note'>Sources: cv.lv, CV Market, VisiDarbi.lv (an aggregator across Latvian job boards) and ss.com programmer vacancies. Search uses AND matching across multiple keywords. Filters persist locally and can be shared through the URL query string. Click a column header to sort; click again to reverse.</p>
 {JOB_FILTER_JS}
