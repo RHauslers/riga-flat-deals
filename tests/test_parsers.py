@@ -191,6 +191,8 @@ class TestCity24(unittest.TestCase):
             object()
         with mock.patch.dict("sys.modules",
                              {"playwright.sync_api": fake_pw}), \
+             mock.patch.object(city24, "_scrape_deal_type_api",
+                               return_value=None), \
              mock.patch.object(city24, "_scrape_deal_type",
                                side_effect=RuntimeError("pw boom")):
             with self.assertRaises(RuntimeError):

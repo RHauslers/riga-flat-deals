@@ -174,7 +174,12 @@ def job_filter_js_body():
 
 def _salary(job):
     if job.get("salary_text"):
-        return E(job["salary_text"])
+        text = E(job["salary_text"])
+        if job.get("salary_period") not in (None, "month") and job.get("salary_month_min") is not None:
+            lo, hi = int(job["salary_month_min"]), int(job.get("salary_month_max") or job["salary_month_min"])
+            monthly = f"€{lo}" if lo == hi else f"€{lo}–{hi}"
+            return f"{text} <span class='note'>(≈{monthly}/mo)</span>"
+        return text
     if job.get("salary_min") is not None:
         lo = int(job["salary_min"]) if job["salary_min"] == int(job["salary_min"]) else job["salary_min"]
         hi = int(job["salary_max"]) if job["salary_max"] == int(job["salary_max"]) else job["salary_max"]
@@ -339,14 +344,15 @@ def _summary_sections_html(jobs):
         f"title='Filter to this employer'>{E(name)} ({n})</button> "
         for name, n in employers.most_common(10))
     source_bits = " · ".join(f"{E(src)} {n}" for src, n in sorted(sources.items()))
+    new_section = f"<div class='card'><h3>New today</h3><ul>{_link_list(new_rows)}</ul></div>" if new_rows else ""
+    closing_section = f"<div class='card'><h3>Closing soon</h3><ul>{_link_list(closing)}</ul></div>" if closing else ""
     return f"""
 <div class='kpis'>
 {web_style.kpi('Open ads', len(jobs))}{web_style.kpi('New today', len(new_rows))}
 {web_style.kpi('Employers', len(employers))}{web_style.kpi('With salary', sum(1 for j in jobs if j.get('salary_min') is not None))}
 {web_style.kpi('Closing ≤7d', sum(1 for j in jobs if j.get('deadline_days') is not None and 0 <= j.get('deadline_days') <= 7))}
 </div>
-<div class='card'><h3>New today</h3><ul>{_link_list(new_rows)}</ul></div>
-<div class='card'><h3>Closing soon</h3><ul>{_link_list(closing)}</ul></div>
+{new_section}{closing_section}
 <div class='card'><h3>Top employers</h3>{employer_bits}<p class='note'>Click an employer to filter the table.</p></div>
 <div class='card'><h3>Source coverage</h3><p>{source_bits}</p></div>
 """

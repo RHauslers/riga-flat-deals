@@ -1,6 +1,6 @@
 # SERVICING — Flat_Searcher
 
-Last updated: 2026-11-29 19:03
+Last updated: 2026-11-29 19:09
 
 Living document. Updated after each Devin session. Read this first.
 
@@ -30,6 +30,8 @@ Living document. Updated after each Devin session. Read this first.
   project's automated browser smoke test (requires playwright chromium).
 
 ## Changelog
+
+- 2026-11-29 19:09 — Visual polish round 2: empty "New today"/"Closing soon" cards now hidden when empty (was a blank white box); salary cells for non-monthly periods show monthly-equivalent hint (e.g. `97600-146400 €/gadā bruto (≈€8133–12200/mo)`) so yearly/hourly rates are comparable at a glance; fixed test-network-leak in test_scrape_error_propagates (city24 API fast path made real network calls in tests — mocked; parser suite now runs in 0.02s). Mobile jobs table verified scrolling cleanly with .scroll-x. Browser verification: hide-reposts exactly -25 rows, no console errors, employer duplicates consolidated.
 
 - 2026-11-29 19:03 — Visual-audit fix batch (3h continuous improvement session, part 1): fixed yearly/weekly salary normalization in jobs (€/gadā was treated as monthly — a €97k/year director salary displayed as €97k/month); rewrote ss.com job parsing (newline-split titles from ad-body blobs, schedule no longer masquerades as work mode, [Lv]/[Ru]/[En] language tags extracted); language detection now uses explicit hints; company canonicalization strips punctuation/legal-suffix variants (Ubiquiti "..., SIA" vs "... SIA" duplicates merged — cross-source dedupe improved 19→26 merged); top-employer grouping uses same normalization. **city24.lv root cause found: datacenter-IP blocking on GitHub runners, parser fine locally — rewrote with direct-API fast path (no X-Anon-Token needed, plain requests, repeat-page detection) + Playwright fallback; 22 sale + 6 rent verified.** Fixed hide-reposts filter (silent str.replace no-op had left rowVisible without the check — lesson: assert patches land); hide-seen semantics now badge-based (hides rows neither NEW nor CHANGED); employer quick-filter strings strip trailing punctuation; jobs table wrapped in .scroll-x for mobile horizontal scroll. Full suite green.
 
