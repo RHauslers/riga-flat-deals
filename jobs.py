@@ -160,8 +160,10 @@ def build_html(jobs, today, errors=None, merged=0):
 <p class='note'>Sources: cv.lv, CV Market, VisiDarbi.lv (an aggregator across Latvian job boards) and ss.com programmer vacancies. Click a column header to sort; click again to reverse.</p>
 {search_js}
 """
+    _summary = E(f"{len(jobs)} open ads, {new_count} new")
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <title>IT jobs — {E(today)}</title>
+<meta name="digest-summary" content="{_summary}">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:,">
 {web_style.style_block()}

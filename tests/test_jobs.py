@@ -144,5 +144,31 @@ class TestJobPipeline(unittest.TestCase):
                 self.assertIn("IT jobs", f.read())
 
 
+    def test_jobs_daynav_uses_job_archive(self):
+        """Regression: job archive nav must not reuse car dates/paths."""
+        with tempfile.TemporaryDirectory() as tmp:
+            digest_dir = os.path.join(tmp, "digests")
+            docs = os.path.join(tmp, "docs")
+            arch = os.path.join(docs, "archive")
+            os.makedirs(digest_dir)
+            os.makedirs(arch)
+            for day in ("2026-11-28", "2026-11-29"):
+                with open(os.path.join(digest_dir, f"jobs_{day}.html"), "w",
+                          encoding="utf-8") as f:
+                    f.write("<html><body>jobs</body></html>")
+            with open(os.path.join(digest_dir, "digest_2026-11-29.html"), "w",
+                      encoding="utf-8") as f:
+                f.write("<html><body><p>1 new/changed, 0 still active</p></body></html>")
+            with mock.patch.object(config, "DIGEST_DIR", digest_dir),                  mock.patch.object(website, "DOCS_DIR", docs),                  mock.patch.object(website, "ARCHIVE_DIR", arch):
+                website.build(today="2026-11-29")
+            with open(os.path.join(docs, "jobs.html"), encoding="utf-8") as f:
+                live = f.read()
+            with open(os.path.join(arch, "jobs_2026-11-28.html"), encoding="utf-8") as f:
+                old = f.read()
+            self.assertIn("archive/jobs_2026-11-28.html", live)
+            self.assertIn("jobs_2026-11-29.html", old)
+            self.assertNotIn("cars_2026", live)
+
+
 if __name__ == "__main__":
     unittest.main()

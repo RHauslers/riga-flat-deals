@@ -198,19 +198,177 @@ def _save_digest(html_text, today):
     return path
 
 
-def run(today=None):
-    """Daily car scan. Returns a status string."""
-    config.validate_config_or_raise()
-    today = utils.today_iso(today)
-    print(f"[cars] car scan {today}")
+def _filter_eligible_cars(raw, source_errors, today):
+    """Apply eligibility rules and aggregate per-source/drop statistics."""
+    source_counts = {}
+    drop_reasons = {}
+    eligible_listings = []
+    for name, items in raw.items():
+        n_ok = 0
+        for l in items:
+            if car_value.eligible(l, today=today):
+                eligible_listings.append(l)
+                n_ok += 1
+            else:
+                reason = car_value.ineligible_reason(l, today=today)
+                drop_reasons[reason] = drop_reasons.get(reason, 0) + 1
+        source_counts[name] = {"raw": len(items), "eligible": n_ok}
+        if n_ok == 0 and name not in source_errors:
+            source_errors[name] =                 "no eligible car listings (source may be empty or parser changed)"
+    source_counts["_drop_reasons"] = drop_reasons
+    return eligible_listings, source_counts, source_errors
 
+
+def _apply_car_outage_streaks(source_errors, today):
+    """Annotate persistent source outages using the shared health state."""
+    car_ok = {f"cars:{n}": n not in source_errors for n, _ in SOURCES}
+    for key, days in health.update_streaks(car_ok, today).items():
+        src = key.split(":", 1)[1]
+        if src in source_errors:
+            source_errors[src] += f" · down {days}d in a row"
+        print(f"[health] ISSUE outage_streak:{key}: {days} days")
+    return source_errors
+
+
+def _car_gone_and_relisted(deduped, prev_snapshot, source_errors):
+    """Diff snapshots, guard partial scrapes, and reattach relisted history."""
+    ok_source_names = {n for n, _ in SOURCES if n not in source_errors}
+    today_keys = {utils.listing_key(l) for l in deduped}
+    prev_car_rows = gone.car_snapshot_rows(prev_snapshot.get("listings"))
+    gone_car_rows = gone.gone_rows(
+        prev_car_rows, today_keys, ok_source_names, config.CAR_GONE_MAX_ROWS)
+    spike = health.gone_spike_issue(prev_car_rows, gone_car_rows)
+    if spike:
+        source_errors[spike[0]] = spike[1]
+        print(f"[health] ISSUE gone_spike (cars): {spike[1]}")
+
+    # RELISTED — a car that vanished recently and is back under a new ad id.
+    # Reposting wipes the visible price trail, so reattach the prior ask
+    # before scoring copies are made.
+    prev_snapshot_keys = {r.get("k") for r in prev_car_rows}
+    relisted = gone.find_car_relisted(
+        deduped, prev_snapshot_keys, prev_snapshot.get("recent_gone"))
+    for l in deduped:
+        r = relisted.get(utils.listing_key(l))
+        if r:
+            l["_relisted"] = {"p": r.get("p"), "gone": r.get("gone")}
+    return prev_car_rows, gone_car_rows
+
+
+def _enrich_and_snapshot_cars(qualified, deduped, prev_snapshot,
+                              gone_car_rows, today):
+    """Fetch inspection data, propagate it, and persist today's snapshot."""
+    # Fetching is capped, so only qualified rows are enriched; values are then
+    # copied onto same-key market rows used by the browser custom view.
+    enrich_inspection(qualified, today)
+    insp = {utils.listing_key(l): l["inspection"] for l in qualified
+            if l.get("inspection") is not None}
+    for l in deduped:
+        if l.get("inspection") is None:
+            v = insp.get(utils.listing_key(l))
+            if v is not None:
+                l["inspection"] = v
+
+    utils.write_json(config.CAR_MARKET_SNAPSHOT_JSON,
+                     {"v": 2, "date": today,
+                      "fields": list(config.CAR_SNAPSHOT_FIELDS),
+                      "rows": [[l.get(f) for f in config.CAR_SNAPSHOT_FIELDS]
+                               for l in deduped],
+                      "recent_gone": gone.recent_gone_rows(
+                          prev_snapshot.get("recent_gone"), gone_car_rows,
+                          today,
+                          live_rows=gone.car_snapshot_rows(deduped))},
+                     indent=None)
+
+
+def _update_car_seen_state(qualified, deduped, assessed, today):
+    """Update seen state, compute badges, and expose price trails on rows."""
+    seen = _read_seen()
+    badges = {}
+    for l in qualified:
+        key = utils.listing_key(l)
+        badges[key] = _badge(seen.get(key), l.get("price_eur"), today)
+
+    for l in deduped:
+        key = utils.listing_key(l)
+        entry = seen.setdefault(key, _new_seen_entry(today))
+        entry["last_seen"] = today
+        entry["last_price"] = l.get("price_eur")
+        # One [date, price] point per changed sighting; same-day reruns update
+        # today's point instead of appending duplicates.
+        try:
+            price = float(l.get("price_eur"))
+        except (TypeError, ValueError):
+            price = None
+        hist = entry.setdefault("prices", [])
+        if price is not None:
+            if hist and hist[-1][0] == today:
+                hist[-1][1] = price
+            elif not hist or hist[-1][1] != price:
+                hist.append([today, price])
+        del hist[:-config.CAR_PRICE_HISTORY_MAX_POINTS]
+    for l in qualified:
+        entry = seen[utils.listing_key(l)]
+        entry["first_shown"] = (entry.get("first_shown")
+                                or entry.get("last_shown") or today)
+        entry["last_shown"] = today
+    # score_and_rank returns copies, so annotate both market rows and scored
+    # rows for the embedded browser data.
+    for l in deduped + assessed:
+        entry = seen.get(utils.listing_key(l))
+        if entry:
+            l["_first_seen"] = entry.get("first_seen")
+            l["_price_hist"] = entry.get("prices") or []
+    return seen, badges
+
+
+def _save_car_market_stats(deduped, qualified, today):
+    """Persist market model stats and return the digest pulse summary."""
+    pool_median = utils.median(
+        [utils.to_float(l.get("price_eur")) for l in deduped
+         if l.get("price_eur")])
+    car_market.save_stats(
+        car_market.compute_market_stats(deduped, qualified, today),
+        today, len(deduped), pool_median=pool_median)
+    if not pool_median:
+        return None
+    all_hist = car_market.load_history().get("_all", [])
+    ads_idx = 2
+    ads_prev = (all_hist[-2][ads_idx]
+                if len(all_hist) > 1 and len(all_hist[-2]) > ads_idx
+                else None)
+    return {"median": pool_median,
+            "delta": utils.delta_7d(all_hist),
+            "ads": len(deduped),
+            "ads_delta": (len(deduped) - ads_prev
+                          if ads_prev is not None else None)}
+
+
+def _save_car_digest_and_seen(qualified, assessed, source_counts,
+                              source_errors, badges, deduped, gone_car_rows,
+                              seen, car_pulse, today):
+    """Render/save the digest, prune stale seen entries, and persist state."""
+    html_text = car_digest.build_html(
+        qualified, assessed, source_counts, source_errors, badges, today,
+        market=deduped, gone=gone_car_rows, seen=seen, market_pulse=car_pulse)
+    path = _save_digest(html_text, today)
+    cutoff = (date.fromisoformat(str(today)[:10])
+              - timedelta(days=config.CAR_SEEN_TTL_DAYS)).isoformat()
+    stale = [k for k, v in seen.items()
+             if (v.get("last_seen") or v.get("first_seen") or "") < cutoff]
+    for k in stale:
+        del seen[k]
+    _write_seen(seen)
+    return path
+
+
+def _scrape_car_sources(today=None):
+    """Scrape all car sources with source-specific retry policy."""
     raw = {}
     source_errors = {}
     for name, scraper in SOURCES:
-        # pp.lv is a Playwright browser session with no internal retry —
-        # one second chance after a pause so a transient navigation
-        # failure doesn't cost a whole day of that source's coverage.
-        # SS.com retries internally (connection/timeout only).
+        # pp.lv is a Playwright browser session with no internal retry — one
+        # second chance so a transient navigation failure doesn't cost a day.
         attempts = 2 if name == "pp.lv" else 1
         for attempt in range(attempts):
             try:
@@ -229,35 +387,20 @@ def run(today=None):
                 source_errors[name] = f"{type(e).__name__}: {e}"
                 print(f"[cars] {name} scrape failed: {e}")
                 traceback.print_exc()
+    return raw, source_errors
 
-    source_counts = {}
-    drop_reasons = {}
-    eligible_listings = []
-    for name, items in raw.items():
-        n_ok = 0
-        for l in items:
-            if car_value.eligible(l, today=today):
-                eligible_listings.append(l)
-                n_ok += 1
-            else:
-                reason = car_value.ineligible_reason(l, today=today)
-                drop_reasons[reason] = drop_reasons.get(reason, 0) + 1
-        source_counts[name] = {"raw": len(items), "eligible": n_ok}
-        if n_ok == 0 and name not in source_errors:
-            source_errors[name] = \
-                "no eligible car listings (source may be empty or parser changed)"
-    source_counts["_drop_reasons"] = drop_reasons
 
-    # Consecutive-outage streaks (same health_state.json as the flats —
-    # "cars:" prefix keeps the two ss.com scrapes distinct). A streak
-    # >= 2 days appends "· down Nd" to the source error so the outage
-    # box says it's persistent, not a blip.
-    _car_ok = {f"cars:{n}": n not in source_errors for n, _ in SOURCES}
-    for _key, _days in health.update_streaks(_car_ok, today).items():
-        _src = _key.split(":", 1)[1]
-        if _src in source_errors:
-            source_errors[_src] += f" · down {_days}d in a row"
-        print(f"[health] ISSUE outage_streak:{_key}: {_days} days")
+def run(today=None):
+    """Daily car scan. Returns a status string."""
+    config.validate_config_or_raise()
+    today = utils.today_iso(today)
+    print(f"[cars] car scan {today}")
+
+    raw, source_errors = _scrape_car_sources(today)
+
+    eligible_listings, source_counts, source_errors = _filter_eligible_cars(
+        raw, source_errors, today)
+    source_errors = _apply_car_outage_streaks(source_errors, today)
 
     ok_sources = [n for n, _ in SOURCES if n not in source_errors]
     if not ok_sources:
@@ -277,136 +420,23 @@ def run(today=None):
     if n_merged:
         print(f"[cars] merged {n_merged} cross-source duplicate(s)")
 
-    # "Gone since yesterday": ids in yesterday's snapshot absent today —
-    # only for sources that produced data (a silent source may have
-    # failed, not sold out).
-    ok_source_names = {n for n, _ in SOURCES if n not in source_errors}
-    today_keys = {utils.listing_key(l) for l in deduped}
-    prev_car_rows = gone.car_snapshot_rows(prev_snapshot.get("listings"))
-    gone_car_rows = gone.gone_rows(
-        prev_car_rows, today_keys, ok_source_names, config.CAR_GONE_MAX_ROWS)
-    # Partial scrape guardrail: an implausible overnight vanish share is
-    # far more likely a clipped page set than a sales wave — warn rather
-    # than trust the gone list (same check flats get in main.py).
-    _spike = health.gone_spike_issue(prev_car_rows, gone_car_rows)
-    if _spike:
-        source_errors[_spike[0]] = _spike[1]
-        print(f"[health] ISSUE gone_spike (cars): {_spike[1]}")
-
-    # RELISTED — a car that vanished recently and is back under a new ad
-    # id (same make/model/year/fuel + ~same odometer). Reposting is the
-    # classic "needs to sell" move, and the fresh id wipes the price
-    # trail, so the prior ask has to be reattached here for the drop
-    # signal to see it. Annotate before scoring so the copies carry it.
-    prev_snapshot_keys = {r.get("k") for r in prev_car_rows}
-    relisted = gone.find_car_relisted(
-        deduped, prev_snapshot_keys, prev_snapshot.get("recent_gone"))
-    for l in deduped:
-        r = relisted.get(utils.listing_key(l))
-        if r:
-            l["_relisted"] = {"p": r.get("p"), "gone": r.get("gone")}
+    _prev_car_rows, gone_car_rows = _car_gone_and_relisted(
+        deduped, prev_snapshot, source_errors)
 
     qualified, assessed = car_value.score_and_rank(deduped)
 
-    # Tehniskā apskate for the digest rows — detail-page field, cached.
-    # Fetching is capped, so only qualified rows are enriched; the values
-    # are then copied onto the same-key deduped rows, which is what the
-    # embedded market JSON (and therefore the browser custom view) reads.
-    enrich_inspection(qualified, today)
-    _insp = {utils.listing_key(l): l["inspection"] for l in qualified
-             if l.get("inspection") is not None}
-    for l in deduped:
-        if l.get("inspection") is None:
-            v = _insp.get(utils.listing_key(l))
-            if v is not None:
-                l["inspection"] = v
+    _enrich_and_snapshot_cars(
+        qualified, deduped, prev_snapshot, gone_car_rows, today)
 
-    utils.write_json(config.CAR_MARKET_SNAPSHOT_JSON,
-                     {"v": 2, "date": today,
-                      "fields": list(config.CAR_SNAPSHOT_FIELDS),
-                      "rows": [[l.get(f) for f in config.CAR_SNAPSHOT_FIELDS]
-                               for l in deduped],
-                      "recent_gone": gone.recent_gone_rows(
-                          prev_snapshot.get("recent_gone"), gone_car_rows,
-                          today,
-                          live_rows=gone.car_snapshot_rows(deduped))},
-                     indent=None)
+    seen, badges = _update_car_seen_state(
+        qualified, deduped, assessed, today)
 
-    seen = _read_seen()
-    badges = {}
-    for l in qualified:
-        key = utils.listing_key(l)
-        badges[key] = _badge(seen.get(key), l.get("price_eur"), today)
-
-    for l in deduped:
-        key = utils.listing_key(l)
-        entry = seen.setdefault(key, _new_seen_entry(today))
-        entry["last_seen"] = today
-        entry["last_price"] = l.get("price_eur")
-        # Price trail: one [date, price] point per sighting where the ask
-        # actually changed (a same-day re-run only updates today's point).
-        try:
-            p = float(l.get("price_eur"))
-        except (TypeError, ValueError):
-            p = None
-        hist = entry.setdefault("prices", [])
-        if p is not None:
-            if hist and hist[-1][0] == today:
-                hist[-1][1] = p
-            elif not hist or hist[-1][1] != p:
-                hist.append([today, p])
-        del hist[:-config.CAR_PRICE_HISTORY_MAX_POINTS]
-    for l in qualified:
-        entry = seen[utils.listing_key(l)]
-        entry["first_shown"] = (entry.get("first_shown")
-                                or entry.get("last_shown") or today)
-        entry["last_shown"] = today
-    # Expose the per-listing history to the digest (and through it to the
-    # embedded market JSON the browser re-ranker uses). score_and_rank
-    # returns COPIES, so annotate both the market rows and the scored ones.
-    for l in deduped + assessed:
-        entry = seen.get(utils.listing_key(l))
-        if entry:
-            l["_first_seen"] = entry.get("first_seen")
-            l["_price_hist"] = entry.get("prices") or []
-
-    # Per-model market stats for the Market tab (docs/market.html),
-    # rendered by website.build() from this JSON.
-    _pool_median = utils.median(
-        [utils.to_float(l.get("price_eur")) for l in deduped
-         if l.get("price_eur")])
-    car_market.save_stats(
-        car_market.compute_market_stats(deduped, qualified, today),
-        today, len(deduped), pool_median=_pool_median)
-    _car_pulse = None
-    if _pool_median:
-        _all_hist = car_market.load_history().get("_all", [])
-        _ADS_IDX = 2
-        _ads_prev = (_all_hist[-2][_ADS_IDX]
-                     if len(_all_hist) > 1 and len(_all_hist[-2]) > _ADS_IDX
-                     else None)
-        _car_pulse = {
-            "median": _pool_median,
-            "delta": utils.delta_7d(_all_hist),
-            "ads": len(deduped),
-            "ads_delta": (len(deduped) - _ads_prev
-                          if _ads_prev is not None else None),
-        }
+    car_pulse = _save_car_market_stats(deduped, qualified, today)
 
     health.check_cars(source_counts, source_errors)
-
-    html_text = car_digest.build_html(qualified, assessed, source_counts,
-                                      source_errors, badges, today,
-                                      market=deduped, gone=gone_car_rows,
-                                      seen=seen, market_pulse=_car_pulse)
-    path = _save_digest(html_text, today)
-    cutoff = (date.fromisoformat(str(today)[:10])
-              - timedelta(days=config.CAR_SEEN_TTL_DAYS)).isoformat()
-    stale = [k for k, v in seen.items()
-             if (v.get("last_seen") or v.get("first_seen") or "") < cutoff]
-    for k in stale:
-        del seen[k]
-    _write_seen(seen)
+    path = _save_car_digest_and_seen(
+        qualified, assessed, source_counts, source_errors, badges, deduped,
+        gone_car_rows, seen, car_pulse, today)
 
     counts = ", ".join(f"{n} {source_counts[n]['raw']}->{source_counts[n]['eligible']}"
                        for n, _ in SOURCES)

@@ -86,10 +86,20 @@ def _change_sort_val(change_pct):
     return float(m.group(1)) if m else 0.0
 
 
-# Column layout (12 columns; Distance added for school proximity):
-#  0 District  1 Distance  2 Rooms  3 m²  4 Floor  5 Price  6 EUR/m²
-#  7 Deal score  8 Status  9 Listed (days)  10 First / change  11 Source
-NUM_COLS = 12
+# Column layout is data-driven so NUM_COLS cannot drift from the header
+# when a column is added. Source is intentionally not sortable.
+_BASE_COLUMNS = (
+    ("District", "left", True), ("Distance", "right", True),
+    ("Rooms", None, True), ("m²", None, True), ("Floor", None, True),
+    ("Price", "right", True), ("EUR/m²", "right", True),
+    ("Deal score", "right", True),
+)
+_STATUS_COLUMNS = (
+    ("Status", None, True), ("Listed", "right", True),
+    ("First / change", "right", True), ("Source", None, False),
+)
+_TAIL_COLUMNS = _STATUS_COLUMNS[1:]
+NUM_COLS = len(_BASE_COLUMNS) + len(_STATUS_COLUMNS)
 
 
 def _fmt_distance(listing, digits=1):
@@ -396,38 +406,18 @@ def _get_listing_age(listing, price_data=None, today=None):
 
 
 def _table_header(sortable_id="", has_status=True):
-    """Build table header with 11 columns (Listed+Days and First+Change merged).
-
-    sortable_id: unique id for JS sorting (empty = not sortable).
-    has_status: if True, include the Status column (main deals only).
-    """
-    if sortable_id:
-        sort_attr = " class=\"sort-th\" onclick=\"sortTable('{0}',{{col}})\"".format(sortable_id)
-    else:
-        sort_attr = ""
-    cols = (
-        f"<th style='text-align:left'{sort_attr.format(col=0)}>District</th>"
-        f"<th style='text-align:right'{sort_attr.format(col=1)}>Distance</th>"
-        f"<th{sort_attr.format(col=2)}>Rooms</th>"
-        f"<th{sort_attr.format(col=3)}>m²</th>"
-        f"<th{sort_attr.format(col=4)}>Floor</th>"
-        f"<th style='text-align:right'{sort_attr.format(col=5)}>Price</th>"
-        f"<th style='text-align:right'{sort_attr.format(col=6)}>EUR/m²</th>"
-        f"<th style='text-align:right'{sort_attr.format(col=7)}>Deal score</th>"
-    )
-    if has_status:
-        cols += f"<th{sort_attr.format(col=8)}>Status</th>"
-        cols += (f"<th style='text-align:right'{sort_attr.format(col=9)}>Listed</th>"
-                 f"<th style='text-align:right'{sort_attr.format(col=10)}>First / change</th>"
-                 f"<th>Source</th>")
-    else:
-        cols += (f"<th style='text-align:right'{sort_attr.format(col=8)}>Listed</th>"
-                 f"<th style='text-align:right'{sort_attr.format(col=9)}>First / change</th>"
-                 f"<th>Source</th>")
-    return (
-        f"<table id='{sortable_id}' data-sortable='1'>"
-        "<tr>" + cols + "</tr>"
-    )
+    """Build the flat-deal table header from the canonical column spec."""
+    columns = _BASE_COLUMNS + (_STATUS_COLUMNS if has_status else _TAIL_COLUMNS)
+    parts = []
+    for idx, (label, align, sortable) in enumerate(columns):
+        style = f" style='text-align:{align}'" if align else ""
+        click = ""
+        if sortable_id and sortable:
+            click = (" class=\"sort-th\" onclick=\"sortTable('"
+                     + str(sortable_id) + "'," + str(idx) + ")\"")
+        parts.append(f"<th{style}{click}>{label}</th>")
+    return (f"<table id='{sortable_id}' data-sortable='1'>"
+            "<tr>" + "".join(parts) + "</tr>")
 
 
 def _hero_card_html(items, price_data=None):
@@ -1054,10 +1044,10 @@ def _watch_star(listing):
     if listing.get("area_m2") is not None:
         bits.append(f"{listing['area_m2']} m²")
     return (f"<button type='button' class='watch-star' "
-            f"data-key='{_esc(f'{src}:{lid}', quote=True)}' "
-            f"data-label='{_esc(' · '.join(bits), quote=True)}' "
-            f"data-price='{_esc(str(listing.get('price_eur')), quote=True)}' "
-            f"data-url='{_esc(url, quote=True)}' "
+            f"data-key='{_esc(f'{src}:{lid}')}' "
+            f"data-label='{_esc(' · '.join(bits))}' "
+            f"data-price='{_esc(str(listing.get('price_eur')))}' "
+            f"data-url='{_esc(url)}' "
             f"title='Watch this listing'>☆</button> ")
 
 
@@ -1371,8 +1361,8 @@ def build_html(main_deals, still_active, comparison_html, status_note,
     for dt in config.DEAL_TYPES:
         items = main_deals.get(dt, [])
         subtitle = (f"Top {len(items)} {'new / changed' if items else ''} "
-                    f"{dt} deals ranked best-first. Score = 50% value "
-                    f"(cheaper than expected) + 50% proximity to "
+                    f"{dt} deals ranked best-first. Score = {int(round((1 - config.PROXIMITY_WEIGHT) * 100))}% value "
+                    f"(cheaper than expected) + {int(round(config.PROXIMITY_WEIGHT * 100))}% proximity to "
                     f"{config.SCHOOL_NAME} (see Distance column). "
                     f"Click column headers to sort.")
         sections.append(_main_section_html(dt.upper(), items, subtitle,
@@ -1526,9 +1516,13 @@ def build_html(main_deals, still_active, comparison_html, status_note,
             "new today", sum(new_by_district.values()), "good", _tip))
     kpi_html = f"<div class='kpis'>{''.join(kpis)}</div>"
 
+    _summary = utils.esc(
+        f"{sum(len(v) for v in main_deals.values())} new/changed, "
+        f"{sum(len(v) for v in still_active.values())} still active")
     _STYLE = web_style.style_block()
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <title>Riga flat deals — {today}</title>
+<meta name="digest-summary" content="{_summary}">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:,">  <!-- no favicon file -> no 404 noise -->
 {_STYLE}

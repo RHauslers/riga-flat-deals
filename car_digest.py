@@ -45,7 +45,7 @@ def _link(url, text):
     label = html.escape(str(text))
     if not u:
         return label
-    return f'<a href="{html.escape(u, quote=True)}" target="_blank" rel="noopener noreferrer">{label}</a>'
+    return f'<a href="{html.escape(u)}" target="_blank" rel="noopener noreferrer">{label}</a>'
 
 
 def _e(value):
@@ -183,7 +183,7 @@ def _history_html(l, run_date=None):
         if len(hist) > 4:
             trail = "… " + trail
         tip = html.escape("\n".join(f"{d}: €{int(round(p)):,}"
-                                    for d, p in hist), quote=True)
+                                    for d, p in hist))
         bits.append(f'<span title="{tip}">{trail}</span>')
     if not bits:
         return ""
@@ -1321,7 +1321,7 @@ def _row(l, badges, run_date=None):
         caution_html = ("<br><span style='color:var(--bad);font-size:12px'>"
                         f"{_e('; '.join(cautions))}</span>")
     sort_model = html.escape(
-        f"{l.get('make') or ''} {l.get('model') or ''}".strip(), quote=True)
+        f"{l.get('make') or ''} {l.get('model') or ''}".strip())
     star = _watch_star_car(l)
     anchor = (f" <a href='#r-{_e(key)}' title='Link to this row' "
               f"style='font-size:11px;color:var(--faint)'>#</a>"
@@ -1362,7 +1362,7 @@ def _gone_html(gone, seen, run_date):
         days = utils.days_since(entry.get("first_seen"), today_d)
         tracked = f"{days} d" if days is not None else "?"
         url = _source_url(r.get("u"))
-        link = (f'<a href="{html.escape(url, quote=True)}" target="_blank" '
+        link = (f'<a href="{html.escape(url)}" target="_blank" '
                 f'rel="noopener noreferrer">view</a>') if url else "—"
         label = " ".join(x for x in
                          (_e(r.get("mk")), _e(r.get("mo")),
@@ -1608,8 +1608,11 @@ def build_html(qualified, assessed, source_counts, source_errors, badges, run_da
         kpi_bits.append(web_style.kpi("motivated", n_mot, "good"))
     kpi_html = f"<div class='kpis'>{''.join(kpi_bits)}</div>"
 
+    _summary = utils.esc(
+        f"{len(qualified)} qualifying, {len(assessed)} assessed")
     _STYLE = web_style.style_block()
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="digest-summary" content="{_summary}">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:,">  <!-- no favicon file -> no 404 noise -->
 <title>Riga car deals — {_e(run_date)}</title>

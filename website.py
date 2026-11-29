@@ -20,7 +20,7 @@ import os
 import re
 import shutil
 from datetime import date, timedelta
-from html import escape
+from html import escape, unescape as html_unescape
 
 import config
 import car_market
@@ -377,8 +377,19 @@ def _plain_text(html):
     return re.sub(r"\s+", " ", text)
 
 
+def _meta_summary(html):
+    """Read machine-readable digest summary metadata, if present."""
+    m = re.search(
+        r"<meta\s+name=['\"]digest-summary['\"]\s+content=['\"]([^'\"]*)['\"]",
+        html or "", re.I)
+    return html_unescape(m.group(1)).strip() if m else ""
+
+
 def _extract_summary(html):
     """Extract a short summary (deal counts) from a digest HTML file."""
+    meta = _meta_summary(html)
+    if meta:
+        return meta
     text = _plain_text(html)
     # try to find "X new/changed" and "Y still active" from the subject/comparison
     main = re.search(r"(\d+)\s+new\s*/?\s*changed", text, re.I)
@@ -393,6 +404,9 @@ def _extract_summary(html):
 
 def _extract_car_summary(html):
     """Short summary for a car digest: qualifying-deal count + badge bits."""
+    meta = _meta_summary(html)
+    if meta:
+        return meta
     text = _plain_text(html)
     parts = []
     qual = re.search(r"All qualifying deals \((\d+)\)", text)
@@ -406,6 +420,39 @@ def _extract_car_summary(html):
     return ", ".join(parts)
 
 
+def _publish_dated_digests(kind, live_filename, today, placeholder_html=None):
+    """Mirror one digest family into the live tab and archive.
+
+    Returns (filenames, latest_date, archive_name, stale_banner). Originals in
+    data/digests are never modified; copies are what receive site chrome.
+    """
+    digests = sorted(
+        f for f in os.listdir(config.DIGEST_DIR)
+        if f.startswith(kind + "_") and f.endswith(".html"))
+    if not digests:
+        if placeholder_html is not None:
+            utils.write_text(os.path.join(DOCS_DIR, live_filename),
+                             placeholder_html)
+        elif kind == "digest":
+            print("[site] no flat digests found — skipping index.html")
+        return digests, None, None, ""
+
+    latest = digests[-1]
+    latest_path = os.path.join(config.DIGEST_DIR, latest)
+    latest_date = _digest_date(latest, kind) or today
+    shutil.copy2(latest_path, os.path.join(DOCS_DIR, live_filename))
+    archive_name = f"{kind}_{latest_date}.html"
+    shutil.copy2(latest_path, os.path.join(ARCHIVE_DIR, archive_name))
+    for filename in digests:
+        dest = os.path.join(ARCHIVE_DIR, filename)
+        if not os.path.exists(dest):
+            shutil.copy2(os.path.join(config.DIGEST_DIR, filename), dest)
+    stale = (_stale_digest_banner(
+        {"digest": "flat", "cars": "car", "jobs": "jobs"}.get(kind, kind), latest_date, today)
+        if latest_date != today else "")
+    return digests, latest_date, archive_name, stale
+
+
 def build(today=None):
     """Copy the latest flat digest to docs/index.html and the latest car
     digest to docs/cars.html, mirror both into docs/archive/, then
@@ -417,84 +464,14 @@ def build(today=None):
     today_d = date.fromisoformat(today)
     prune_old_digests(today)
 
-    # find the latest digest
-    digests = sorted(
-        f for f in os.listdir(config.DIGEST_DIR)
-        if f.startswith("digest_") and f.endswith(".html")
-    )
-    archive_name = None
-    latest_date = None
-    flat_stale_banner = ""
-    if digests:
-        latest = digests[-1]
-        latest_path = os.path.join(config.DIGEST_DIR, latest)
-        latest_date = _digest_date(latest, "digest") or today
-
-        # copy latest -> docs/index.html (homepage)
-        shutil.copy2(latest_path, os.path.join(DOCS_DIR, "index.html"))
-
-        # copy latest -> docs/archive/digest_YYYY-MM-DD.html
-        archive_name = f"digest_{latest_date}.html"
-        shutil.copy2(latest_path, os.path.join(ARCHIVE_DIR, archive_name))
-
-        # also copy any digests that exist in data/digests/ but not yet in docs/archive/
-        for f in digests:
-            dest = os.path.join(ARCHIVE_DIR, f)
-            if not os.path.exists(dest):
-                shutil.copy2(os.path.join(config.DIGEST_DIR, f), dest)
-        if latest_date != today:
-            flat_stale_banner = _stale_digest_banner("flat", latest_date, today)
-    else:
-        print("[site] no flat digests found — skipping index.html")
-
-    car_digests = sorted(
-        f for f in os.listdir(config.DIGEST_DIR)
-        if f.startswith("cars_") and f.endswith(".html")
-    )
-    car_archive_name = None
-    car_stale_banner = ""
-    if car_digests:
-        latest_car = car_digests[-1]
-        latest_car_path = os.path.join(config.DIGEST_DIR, latest_car)
-        car_date = _digest_date(latest_car, "cars") or today
-
-        shutil.copy2(latest_car_path, os.path.join(DOCS_DIR, "cars.html"))
-        car_archive_name = f"cars_{car_date}.html"
-        shutil.copy2(latest_car_path, os.path.join(ARCHIVE_DIR, car_archive_name))
-
-        for f in car_digests:
-            dest = os.path.join(ARCHIVE_DIR, f)
-            if not os.path.exists(dest):
-                shutil.copy2(os.path.join(config.DIGEST_DIR, f), dest)
-        if car_date != today:
-            car_stale_banner = _stale_digest_banner("car", car_date, today)
-    else:
-        utils.write_text(os.path.join(DOCS_DIR, "cars.html"),
-                         _cars_placeholder_html())
-
-    job_digests = sorted(
-        f for f in os.listdir(config.DIGEST_DIR)
-        if f.startswith(config.JOBS_DIGEST_PREFIX) and f.endswith(".html")
-    )
-    job_archive_name = None
-    job_stale_banner = ""
-    job_date = None
-    if job_digests:
-        latest_job = job_digests[-1]
-        latest_job_path = os.path.join(config.DIGEST_DIR, latest_job)
-        job_date = _digest_date(latest_job, config.JOBS_DIGEST_PREFIX.rstrip("_")) or today
-        shutil.copy2(latest_job_path, os.path.join(DOCS_DIR, "jobs.html"))
-        job_archive_name = f"{config.JOBS_DIGEST_PREFIX}{job_date}.html"
-        shutil.copy2(latest_job_path, os.path.join(ARCHIVE_DIR, job_archive_name))
-        for f in job_digests:
-            dest = os.path.join(ARCHIVE_DIR, f)
-            if not os.path.exists(dest):
-                shutil.copy2(os.path.join(config.DIGEST_DIR, f), dest)
-        if job_date != today:
-            job_stale_banner = _stale_digest_banner("jobs", job_date, today)
-    else:
-        utils.write_text(os.path.join(DOCS_DIR, "jobs.html"),
-                         _jobs_placeholder_html())
+    digests, latest_date, archive_name, flat_stale_banner = (
+        _publish_dated_digests("digest", "index.html", today))
+    car_digests, car_date, car_archive_name, car_stale_banner = (
+        _publish_dated_digests("cars", "cars.html", today,
+                               _cars_placeholder_html()))
+    job_digests, job_date, job_archive_name, job_stale_banner = (
+        _publish_dated_digests("jobs", "jobs.html", today,
+                               _jobs_placeholder_html()))
 
     # Archive copies of car digests lose the ~800 KB embedded market JSON
     # (the budget tool is a live-page feature; tables stay intact).
@@ -529,6 +506,10 @@ def build(today=None):
     arch_car_dates = sorted(
         d for f in os.listdir(ARCHIVE_DIR)
         for d in [_digest_date(f, "cars")] if f.startswith("cars_") and d)
+    arch_job_dates = sorted(
+        d for f in os.listdir(ARCHIVE_DIR)
+        for d in [_digest_date(f, "jobs")]
+        if f.startswith(config.JOBS_DIGEST_PREFIX) and d)
     if latest_date:
         _refresh_daynav(
             os.path.join(DOCS_DIR, "index.html"),
@@ -545,6 +526,14 @@ def build(today=None):
                  if len(arch_car_dates) > 1 else None),
                 (arch_car_dates[-2] if len(arch_car_dates) > 1 else None),
                 None, None, car_date))
+    if job_digests:
+        _refresh_daynav(
+            os.path.join(DOCS_DIR, "jobs.html"),
+            _day_nav_html(
+                (f"archive/{config.JOBS_DIGEST_PREFIX}{arch_job_dates[-2]}.html"
+                 if len(arch_job_dates) > 1 else None),
+                (arch_job_dates[-2] if len(arch_job_dates) > 1 else None),
+                None, None, job_date))
 
     def _arch_daynav(dates, current, kind, live_href):
         """Prev/next links inside an archive copy; the newest one points
@@ -573,13 +562,19 @@ def build(today=None):
         elif f.startswith("cars_") and f.endswith(".html"):
             p = os.path.join(ARCHIVE_DIR, f)
             _inject_nav(p, "cars", "../")
-        elif f.startswith(config.JOBS_DIGEST_PREFIX) and f.endswith(".html"):
-            _inject_nav(os.path.join(ARCHIVE_DIR, f), "jobs", "../")
             d = _digest_date(f, "cars")
             if d:
                 _refresh_daynav(
                     p, _arch_daynav(arch_car_dates, d, "cars_",
                                     "../cars.html"))
+        elif f.startswith(config.JOBS_DIGEST_PREFIX) and f.endswith(".html"):
+            p = os.path.join(ARCHIVE_DIR, f)
+            _inject_nav(p, "jobs", "../")
+            d = _digest_date(f, "jobs")
+            if d:
+                _refresh_daynav(
+                    p, _arch_daynav(arch_job_dates, d, config.JOBS_DIGEST_PREFIX,
+                                    "../jobs.html"))
 
     # generate archive.html
     archive_files = sorted(
@@ -658,24 +653,25 @@ def build(today=None):
     # or never ran). Makes CI gaps visible at a glance.
     flat_dates = {d for d in (_digest_date(f, "digest") for f in archive_files) if d}
     car_dates = {d for d in (_digest_date(f, "cars") for f in car_archive_files) if d}
+    job_dates = {d for d in (_digest_date(f, "jobs") for f in job_archive_files) if d}
     strip = []
     n_both = 0
     for i in range(config.ARCHIVE_GAP_DAYS - 1, -1, -1):
         d = (today_d - timedelta(days=i)).isoformat()
-        both = d in flat_dates and d in car_dates
-        if both:
+        present = [name for name, dates in (("flat", flat_dates), ("car", car_dates),
+                                            ("job", job_dates)) if d in dates]
+        complete = len(present) == 3
+        if complete:
             n_both += 1
-        label = ("flat + car digests" if both else
-                 "flat digest only" if d in flat_dates else
-                 "car digest only" if d in car_dates else "no scan")
-        cls = ("cov-both" if both else
-               "cov-one" if label != "no scan" else "cov-none")
+        label = " + ".join(present) + " digests" if present else "no scan"
+        cls = ("cov-both" if complete else
+               "cov-one" if present else "cov-none")
         strip.append(
             f"<span class='cov-cell {cls}' title='{d}: {label}'></span>")
     coverage_html = (
         "<div class='card'>" + "".join(strip) +
         f"<div class='note'>Last {config.ARCHIVE_GAP_DAYS} days: "
-        "green = both digests, amber = one source only, red = no scan. "
+        "green = flat + car + job digests, amber = partial coverage, red = no scan. "
         "Hover a cell for the date.</div></div>")
     arch_kpis = (
         "<div class='kpis'>"
