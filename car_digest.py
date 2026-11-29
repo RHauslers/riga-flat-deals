@@ -16,7 +16,7 @@ import config
 import utils
 import web_style
 
-ALLOWED_HOSTS = {"www.ss.com", "ss.com", "pp.lv", "www.pp.lv"}
+ALLOWED_HOSTS = config.CAR_ALLOWED_HOSTS
 
 BADGE_CLASSES = {
     "NEW": "b-new",
@@ -26,11 +26,7 @@ BADGE_CLASSES = {
 }
 
 
-def _riga_stamp(run_date):
-    return utils.riga_now_str()
-
-
-def _safe_url(url):
+def _source_url(url):
     """Return the URL only if it is an https link to an allow-listed host."""
     u = utils.safe_url(url)
     if not u:
@@ -45,7 +41,7 @@ def _safe_url(url):
 
 
 def _link(url, text):
-    u = _safe_url(url)
+    u = _source_url(url)
     label = html.escape(str(text))
     if not u:
         return label
@@ -92,7 +88,7 @@ def _badge_html(key, badges):
     b = badges.get(key)
     if not b:
         return ""
-    return web_style.badge(_e(b), BADGE_CLASSES.get(b, "b-src"))
+    return web_style.badge(b, BADGE_CLASSES.get(b, "b-src"))
 
 
 def _listing_links(l):
@@ -171,7 +167,7 @@ def _history_html(l, run_date=None):
     first = l.get("_first_seen")
     if first:
         try:
-            end = date.fromisoformat(str(run_date)) if run_date else date.today()
+            end = utils.coerce_date(run_date)
             days = (end - date.fromisoformat(str(first))).days
             bits.append(f"seen {days} d" if days > 0 else "seen today")
         except ValueError:
@@ -201,7 +197,7 @@ def _ref_date(run_date=None):
             return date.fromisoformat(str(run_date)[:10])
         except ValueError:
             pass
-    return date.today()
+    return utils.riga_today()
 
 
 def _market_data_html(market, run_date=None):
@@ -214,7 +210,7 @@ def _market_data_html(market, run_date=None):
     rows = []
     for l in market or []:
         row = [l.get(f) for f in _MARKET_FIELDS]
-        if not _safe_url(row[url_i]):
+        if not _source_url(row[url_i]):
             row[url_i] = ""
         if row[also_i]:
             clean_also = []
@@ -222,7 +218,7 @@ def _market_data_html(market, run_date=None):
                 if isinstance(extra, dict):
                     clean_also.append({
                         "source": extra.get("source"),
-                        "url": _safe_url(extra.get("url")) or "",
+                        "url": _source_url(extra.get("url")) or "",
                         "price_eur": extra.get("price_eur"),
                     })
             row[also_i] = clean_also or None
@@ -264,7 +260,7 @@ def _market_data_html(market, run_date=None):
     payload = {"config": cfg, "fields": list(_MARKET_FIELDS),
                "dict": dicts, "rows": rows}
     text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    text = text.replace("</", "<\\/")  # keep JSON out of </script> parsing
+    text = utils.json_script_safe(text)  # keep JSON out of script parsing
     return ('<script type="application/json" id="car-market-data">'
             + text + "</script>")
 
@@ -1058,7 +1054,7 @@ def _watch_star_car(l):
         f"<button type='button' class='watch-star' "
         f"data-key='{_e(key)}' data-label='{_e(star_label or 'car')}' "
         f"data-price='{_e(l.get('price_eur'))}' "
-        f"data-url='{_e(_safe_url(l.get('url')) or '')}' "
+        f"data-url='{_e(_source_url(l.get('url')) or '')}' "
         f"title='Watch this listing'>☆</button> ")
 
 
@@ -1095,10 +1091,11 @@ def build_cuts_html(assessed, run_date=None, top_n=None):
     for l, info in cuts:
         mot = (web_style.motivated_badge()
                if utils.car_is_motivated(info) else "")
-        url = _safe_url(l.get('url'))
+        url = _source_url(l.get('url'))
         raw_title = (f"{l.get('make','')} {l.get('model','')} "
                      f"{l.get('title') or ''}".strip())
-        title = _e(raw_title)
+        sort_title = _e(raw_title)
+        title = sort_title
         title_cell = _link(url, raw_title) if url else title
         days = f"{info['days']}d" if info.get("days") else "?"
         src = _e(l.get('source', ''))
@@ -1113,7 +1110,7 @@ def build_cuts_html(assessed, run_date=None, top_n=None):
         spark = utils.sparkline_svg(trail_pts, title="asking-price trail")
         rows.append(
             f"<tr>"
-            f"<td data-sort='{_e(title)}'>{_watch_star_car(l)}{title_cell}<br>"
+            f"<td data-sort='{sort_title}'>{_watch_star_car(l)}{title_cell}<br>"
             f"<span style='color:var(--muted);font-size:12px'>"
             f"{_gearbox_badge(l.get('gearbox'))}"
             f"{_e(l.get('year',''))} · {_spec_text(l)}</span></td>"
@@ -1168,15 +1165,16 @@ def build_stale_html(assessed, run_date=None, top_n=None):
     rows = []
     for idx, (l, days) in enumerate(stale[:top_n]):
         zebra = " class='z'" if idx % 2 else ""
-        url = _safe_url(l.get("url"))
+        url = _source_url(l.get("url"))
         raw_title = (f"{l.get('make','')} {l.get('model','')} "
                      f"{l.get('title') or ''}".strip())
-        title = _e(raw_title)
+        sort_title = _e(raw_title)
+        title = sort_title
         title_cell = _link(url, raw_title) if url else title
         p = l.get("price_eur") or 0
         rows.append(
             f"<tr{zebra}>"
-            f"<td data-sort='{_e(title)}'>{_watch_star_car(l)}{title_cell}<br>"
+            f"<td data-sort='{sort_title}'>{_watch_star_car(l)}{title_cell}<br>"
             f"<span style='color:var(--muted);font-size:12px'>"
             f"{_gearbox_badge(l.get('gearbox'))}{_spec_text(l)}</span></td>"
             f"<td style='text-align:right' data-sort='{p}'>"
@@ -1261,7 +1259,7 @@ def _hero_card_html(qualified, badges=None, run_date=None):
         return ""
     l = qualified[0]
     key = utils.listing_key(l)
-    u = _safe_url(l.get("url"))
+    u = _source_url(l.get("url"))
     head_txt = (f"{_e((l.get('make') or '').title())} "
                 f"{_e((l.get('model') or '').replace('-', ' ').title())} — "
                 f"{_fmt_eur(l.get('price_eur'))}")
@@ -1363,7 +1361,7 @@ def _gone_html(gone, seen, run_date):
         entry = seen.get(r.get("k")) or {}
         days = utils.days_since(entry.get("first_seen"), today_d)
         tracked = f"{days} d" if days is not None else "?"
-        url = _safe_url(r.get("u"))
+        url = _source_url(r.get("u"))
         link = (f'<a href="{html.escape(url, quote=True)}" target="_blank" '
                 f'rel="noopener noreferrer">view</a>') if url else "—"
         label = " ".join(x for x in
@@ -1428,7 +1426,7 @@ def build_html(qualified, assessed, source_counts, source_errors, badges, run_da
     qualified = qualified or []
     assessed = assessed or []
     badges = badges or {}
-    stamp = _riga_stamp(run_date)
+    stamp = utils.riga_now_str()
     coverage, error_html, drop_html = _coverage_html(source_counts, source_errors)
     both_failed = source_errors and all(
         name in source_errors for name in ("ss.com", "pp.lv"))

@@ -23,7 +23,7 @@ import config   # noqa: E402
 import price_history   # noqa: E402
 import utils   # noqa: E402
 
-TODAY = date.today().isoformat()
+TODAY = utils.riga_today().isoformat()
 WARNINGS = []
 
 
@@ -37,6 +37,10 @@ def _kb(path):
         return os.path.getsize(path) / 1024.0
     except OSError:
         return 0.0
+
+
+def _entries(obj):
+    return obj.get("entries", obj) if isinstance(obj, dict) else {}
 
 
 def _load(path, default):

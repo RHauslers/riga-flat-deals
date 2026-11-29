@@ -8,6 +8,7 @@ import re
 import statistics
 import sys
 import unicodedata
+from urllib.parse import urlparse
 from datetime import date, datetime, timedelta, timezone
 from html import escape as _html_escape
 
@@ -64,6 +65,42 @@ def write_json(path, data, indent=2):
         except OSError:
             pass
         raise
+
+
+def load_enveloped_json(path, schema, default=None):
+    """Read a versioned {"schema_version", "entries"} JSON envelope.
+
+    Legacy raw mappings are accepted transparently and migrated on the next
+    save. A NEWER unknown version is not discarded: warn and decode the entries
+    we understand so a rollback does not silently erase state.
+    """
+    raw = read_json(path, default if default is not None else {})
+    if not isinstance(raw, dict):
+        print(f"[state] {os.path.basename(path)} is not an object — starting empty")
+        return {}
+    if "entries" in raw and isinstance(raw.get("entries"), dict):
+        version = raw.get("schema_version", 0)
+        if version != schema:
+            print(f"[state] {os.path.basename(path)} schema v{version} "
+                  f"(current v{schema}) — best-effort decode, preserving data")
+        return dict(raw.get("entries") or {})
+    return dict(raw)
+
+
+def write_enveloped_json(path, entries, schema):
+    """Write entries in a versioned envelope without changing runtime shape."""
+    utils_payload = {"schema_version": schema, "entries": entries or {}}
+    write_json(path, utils_payload, indent=None)
+
+
+def json_script_safe(text):
+    """Make JSON safe inside an inline <script> tag.
+
+    Replacing every '<' with its unicode escape is deliberately stronger than
+    replacing lowercase '</': HTML end-tags are case-insensitive, and scraped
+    text can equally contain '</SCRIPT', '<!--', or '<script'.
+    """
+    return text.replace("<", "\\u003c")
 
 
 def write_text(path, text):
@@ -151,18 +188,54 @@ def median(values):
         return None
 
 
-def riga_now_str():
-    """'YYYY-MM-DD HH:MM (Riga time)' for digest headers — Europe/Riga when
-    tzdata is available, UTC labelled as such otherwise. Was duplicated
-    (with different fallbacks) in notifier._now_header_str and
-    car_digest._riga_stamp."""
+def _riga_now():
+    """datetime.now in Europe/Riga, falling back to UTC when tzdata is absent."""
     try:
         from zoneinfo import ZoneInfo
-        return (datetime.now(ZoneInfo("Europe/Riga"))
-                .strftime("%Y-%m-%d %H:%M") + " (Riga time)")
+        return datetime.now(ZoneInfo("Europe/Riga"))
     except Exception:
-        return (datetime.now(timezone.utc)
-                .strftime("%Y-%m-%d %H:%M") + " (UTC)")
+        return datetime.now(timezone.utc)
+
+
+def riga_now_str():
+    """'YYYY-MM-DD HH:MM (Riga time)' for digest headers — Europe/Riga when
+    tzdata is available, UTC labelled as such otherwise."""
+    now = _riga_now()
+    suffix = " (Riga time)" if now.tzinfo is not None and now.utcoffset() else " (UTC)"
+    return now.strftime("%Y-%m-%d %H:%M") + suffix
+
+
+def riga_today():
+    """Today's date in Europe/Riga — the daily digest's business date.
+
+    The scraper runs for the Riga market, so date identity must not change
+    just because GitHub's runner (or a local machine) is in UTC/US time.
+    """
+    return _riga_now().date()
+
+
+def coerce_date(value=None):
+    """Coerce None/date/datetime/'YYYY-MM-DD' to a date; malformed values raise.
+
+    None means the Riga business date. Accepting a strict ISO prefix keeps
+    the many `today` parameters consistent without each module reimplementing
+    its own str/datetime branching.
+    """
+    if value is None:
+        return riga_today()
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"invalid ISO date for today/run_date: {value!r}") from exc
+
+
+def today_iso(value=None):
+    """ISO string form of coerce_date(value)."""
+    return coerce_date(value).isoformat()
 
 
 def days_since(date_str, today=None):
@@ -180,7 +253,7 @@ def days_since(date_str, today=None):
             today = datetime.fromisoformat(today[:10]).date()
         except ValueError:
             today = None
-    today = today or date.today()
+    today = coerce_date(today)
     return (today - d).days
 
 
@@ -511,14 +584,28 @@ def match_district(raw_name):
     return None
 
 
-def safe_url(url):
+def safe_url(url, allowed_hosts=None):
     """Return url only if it is an absolute https:// link, else ''.
 
     Scraped hrefs end up in the public digest; anything that is not plain
     https (javascript:, data:, relative junk) is dropped rather than rendered.
+    When allowed_hosts is supplied the hostname must be in that collection —
+    this blocks lookalike phishing links even though they are valid https.
     """
     u = str(url or "").strip()
-    return u if re.match(r"^https://[^\s'\"<>]+$", u) else ""
+    if not u or any(c.isspace() for c in u) or any(c in u for c in "'\"<>"):
+        return ""
+    try:
+        parsed = urlparse(u)
+    except ValueError:
+        return ""
+    if parsed.scheme.lower() != "https" or not parsed.hostname:
+        return ""
+    if parsed.username or parsed.password:
+        return ""
+    if allowed_hosts is not None and             parsed.hostname.lower() not in {str(h).lower() for h in allowed_hosts}:
+        return ""
+    return u
 
 
 def slugify(text):
@@ -617,7 +704,7 @@ def _source_rank(listing):
         return len(config.DEDUPE_SOURCE_PRIORITY)
 
 
-def dedupe_cross_source(listings):
+def dedupe_flat_listings(listings):
     """Merge listings that represent the same flat on different portals.
 
     The same flat is frequently posted on both ss.com and city24.lv under

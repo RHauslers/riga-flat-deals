@@ -117,6 +117,19 @@ SS_COM_DEAL_SLUGS = {
     "rent": "hand_over",
     "sale": "sell",
 }
+# Host allowlists for links rendered into the public digests. The generic
+# safe_url() enforces https; these narrower lists stop a poisoned/scraped
+# href from sending readers to an unrelated lookalike domain.
+FLAT_ALLOWED_HOSTS = frozenset({
+    "ss.com", "www.ss.com",
+    "city24.lv", "www.city24.lv",
+    "izsoles.ta.gov.lv",
+})
+CAR_ALLOWED_HOSTS = frozenset({
+    "ss.com", "www.ss.com",
+    "pp.lv", "www.pp.lv",
+})
+
 SS_COM_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
@@ -195,6 +208,8 @@ SCHOOL_LON = 24.0207296
 # Proximity score: linear from +2.0 (next door) to -1.5 (far edge).
 # 0km -> +2.0 ; 1km -> +1.0 ; 2km -> 0.0 ; 3km -> -1.0 ; 3.5km+ -> -1.5
 PROXIMITY_WEIGHT = 0.5      # blend weight (0.5 = 50% deal score + 50% proximity)
+PROXIMITY_NEAR_POINTS = 2.0   # z-equivalent score at the school door
+PROXIMITY_FAR_POINTS = -1.5   # score at/beyond PROXIMITY_MAX_KM
 PROXIMITY_MAX_KM = 3.5      # beyond this, proximity penalty floors at -1.5
 
 # "Walking distance to school" section: every in-budget listing within this
@@ -397,3 +412,192 @@ HISTORY_COLUMNS = [
     "price_eur", "price_per_m2", "title",
     "ad_slug", "old_price", "show_price_drop", "price_unit",
 ]
+
+
+# ----------------------------------------------------------------------------
+# 9b. IT JOBS
+# ----------------------------------------------------------------------------
+JOBS_ENABLED = True
+JOBS_TOP_NEW = 25
+JOBS_STATE_JSON = os.path.join(DATA_DIR, "jobs_seen.json")
+JOBS_DIGEST_PREFIX = "jobs_"
+JOB_SOURCE_TIMEOUT_SECONDS = 30
+JOB_MAX_PAGES = 8
+JOB_REQUEST_DELAY_SECONDS = 1
+JOB_SEEN_TTL_DAYS = 90
+JOB_ALLOWED_HOSTS = {"www.cv.lv", "cv.lv", "www.visidarbi.lv", "visidarbi.lv", "www.ss.com", "ss.com", "www.cvmarket.lv", "cvmarket.lv"}
+
+# ----------------------------------------------------------------------------
+# 10. CONFIG VALIDATION
+#     validate_config() is data-only (returns messages) so tests can pin
+#     individual rules; validate_config_or_raise() is called by real pipelines.
+#     `python -m config` performs the strict local check, including paths.
+# ----------------------------------------------------------------------------
+def validate_config(include_paths=True):
+    """Return configuration errors as a list of human-readable strings."""
+    errors = []
+
+    def err(msg):
+        errors.append(msg)
+
+    def num(name, minimum=None, maximum=None, integer=False):
+        v = globals().get(name)
+        try:
+            x = float(v)
+            if integer and int(x) != x:
+                raise ValueError
+        except (TypeError, ValueError):
+            err(f"{name} must be a {'integer' if integer else 'number'} (got {v!r})")
+            return None
+        if minimum is not None and x < minimum:
+            err(f"{name} must be >= {minimum} (got {v!r})")
+        if maximum is not None and x > maximum:
+            err(f"{name} must be <= {maximum} (got {v!r})")
+        return x
+
+    # Flat scrape/scoring bounds.
+    for name, lo, integer in (
+            ("MIN_SALE_PRICE_EUR", 0, False), ("MIN_RENT_PRICE_EUR", 0, False),
+            ("SS_COM_TIMEOUT", 1, False), ("SS_COM_MAX_PAGES", 1, True),
+            ("SS_COM_REQUEST_DELAY_SECONDS", 0, False),
+            ("CITY24_MAX_PAGES", 1, True), ("CITY24_NAV_TIMEOUT", 1000, True),
+            ("IZSOLES_TIMEOUT", 1, False), ("IZSOLES_DELAY", 0, False),
+            ("IZSOLES_MAX_PAGES", 1, True), ("IZSOLES_MAX_DETAILS", 1, True),
+            ("MIN_TRAIN_ROWS", 2, True), ("TOP_N_PER_TYPE", 1, True),
+            ("PRICE_OUTLIER_Z", 0, False), ("RIDGE_LAMBDA", 0, False),
+            ("MAX_CATEGORIES_PER_FIELD", 1, True), ("MIN_CATEGORY_COUNT", 1, True),
+            ("PROXIMITY_MAX_KM", 0.1, False),
+            ("NEAR_SCHOOL_RADIUS_KM", 0, False), ("NEAR_SCHOOL_MAX_ROWS", 1, True)):
+        num(name, lo, integer=integer)
+    num("PROXIMITY_WEIGHT", 0, 1)
+    num("PROXIMITY_NEAR_POINTS")
+    num("PROXIMITY_FAR_POINTS")
+
+    # Car eligibility/pool/scoring relationships.
+    car_min = num("CAR_MIN_PRICE_EUR", 0)
+    car_ceiling = num("CAR_PRICE_CEILING_EUR", 0)
+    car_pool_max = num("CAR_COMPARABLE_MAX_PRICE_EUR", 0)
+    if None not in (car_min, car_ceiling) and car_min >= car_ceiling:
+        err("CAR_MIN_PRICE_EUR must be lower than CAR_PRICE_CEILING_EUR")
+    if None not in (car_ceiling, car_pool_max) and car_ceiling > car_pool_max:
+        err("CAR_PRICE_CEILING_EUR must not exceed CAR_COMPARABLE_MAX_PRICE_EUR")
+    for name, lo, integer in (
+            ("CAR_REPAIR_RESERVE_EUR", 0, False), ("CAR_MIN_YEAR", 1900, True),
+            ("CAR_MAX_MILEAGE_KM", 1, False), ("CAR_MILEAGE_TOLERANCE_KM", 1, False),
+            ("CAR_YEAR_TOLERANCE", 0, False), ("CAR_ENGINE_TOLERANCE_L", 0.01, False),
+            ("CAR_MIN_COMPARABLES", 2, True), ("CAR_SCORE_DISCOUNT_MULTIPLIER", 0, False),
+            ("CAR_SCORE_MILEAGE_POINTS", 0, False), ("CAR_SCORE_YEAR_POINTS", 0, False),
+            ("CAR_SEEN_TTL_DAYS", 1, True), ("CAR_PRICE_HISTORY_MAX_POINTS", 2, True),
+            ("CAR_THIN_POOL_COMPS", 1, True), ("CAR_TA_MAX_FETCHES", 0, True),
+            ("CAR_TA_CACHE_DAYS", 1, True), ("CAR_MARKET_MIN_LISTINGS", 1, True),
+            ("CAR_SS_MAX_PAGES_PER_MAKE", 1, True), ("CAR_SS_MAX_PAGES_PER_MODEL", 1, True),
+            ("CAR_SS_MAX_MODELS", 1, True), ("CAR_PP_MAX_PAGES", 1, True),
+            ("CAR_MIN_EXPECTED_RAW", 1, True)):
+        num(name, lo, integer=integer)
+    if num("CAR_MIN_YEAR", 1900, integer=True) and CAR_MIN_YEAR > 2100:
+        err("CAR_MIN_YEAR must be <= 2100")
+    center = num("CAR_SCORE_CENTER", 0)
+    score_max = num("CAR_SCORE_MAX", 1)
+    if None not in (center, score_max) and center > score_max:
+        err("CAR_SCORE_CENTER must not exceed CAR_SCORE_MAX")
+
+    # Retention, health, retry and relist guardrails.
+    for name, lo, hi, integer in (
+            ("ARCHIVE_KEEP_DAYS", 1, None, True), ("ARCHIVE_GAP_DAYS", 1, None, True),
+            ("MAIN_LOCK_STALE_HOURS", 0.1, None, False),
+            ("REQUEST_RETRIES", 0, None, True), ("REQUEST_RETRY_DELAY_SECONDS", 0, None, False),
+            ("CAR_PP_RETRY_DELAY_SECONDS", 0, None, False), ("CAR_SOURCE_TIMEOUT_SECONDS", 1, None, False),
+            ("CAR_SS_REQUEST_DELAY_SECONDS", 0, None, False), ("CAR_PP_REQUEST_DELAY_SECONDS", 0, None, False),
+            ("SEEN_DEALS_TTL_DAYS", 1, None, True), ("PRICE_HISTORY_KEEP_DAYS", 1, None, True),
+            ("GONE_MAX_ROWS", 1, None, True), ("CAR_GONE_MAX_ROWS", 1, None, True),
+            ("GONE_SPIKE_PCT", 1, 100, False), ("GONE_SPIKE_MIN", 1, None, True),
+            ("GONE_RELIST_DAYS", 1, None, True), ("GONE_RELIST_AREA_DIFF_M2", 0.1, None, False),
+            ("STALE_MIN_DAYS_CAR", 1, None, True), ("STALE_MIN_DAYS_FLAT", 1, None, True),
+            ("STALE_TOP_N", 1, None, True), ("MOTIVATED_CUTS_TOP_N", 1, None, True),
+            ("MOTIVATED_MIN_DROP_EUR_CAR", 0, None, False), ("MOTIVATED_MIN_DROP_EUR_FLAT", 0, None, False),
+            ("MOTIVATED_STALE_DAYS_CAR", 1, None, True), ("MOTIVATED_STALE_DAYS_FLAT", 1, None, True),
+            ("MOTIVATED_MIN_TRAIL_DROPS", 1, None, True), ("MOTIVATED_MIN_RELISTINGS", 1, None, True),
+            ("CAR_MARKET_HISTORY_MAX_POINTS", 2, None, True), ("FLAT_MARKET_HISTORY_MAX_POINTS", 2, None, True),
+            ("CENU_REFRESH_DAYS", 1, None, True), ("GEOCODE_RETRY_FAILED_DAYS", 0, None, True),
+            ("GEOCODE_MAX_KM_FROM_SCHOOL", 0.1, None, False), ("GEOCODE_MIN_COVERAGE_PCT", 1, 100, False),
+            ("MIN_EXPECTED_LISTINGS", 1, None, True), ("STILL_ACTIVE_MAX_DAYS", 1, None, True),
+            ("PRICE_DROP_MIN_PCT", 0, 100, False), ("AUCTION_ENDING_SOON_DAYS", 0, None, True),
+            ("AUCTION_APPRAISAL_DISCOUNT_PCT", 0, 100, False)):
+        num(name, lo, hi, integer=integer)
+
+    # Collections and geography.
+    if not DEAL_TYPES or any(dt not in ("sale", "rent") for dt in DEAL_TYPES):
+        err(f"DEAL_TYPES must be a nonempty subset of sale/rent (got {DEAL_TYPES!r})")
+    if not DISTRICTS:
+        err("DISTRICTS must not be empty")
+    for district, aliases in (DISTRICTS or {}).items():
+        if not district or not aliases or not all(str(a).strip() for a in aliases):
+            err(f"DISTRICTS[{district!r}] must have at least one nonempty alias")
+        if district not in SS_COM_DISTRICT_SLUGS:
+            err(f"SS_COM_DISTRICT_SLUGS is missing district {district!r}")
+    try:
+        lat, lon = float(SCHOOL_LAT), float(SCHOOL_LON)
+        if not (56.5 <= lat <= 57.3 and 23.5 <= lon <= 24.8):
+            err("SCHOOL_LAT/SCHOOL_LON are outside the plausible Riga bounding box")
+    except (TypeError, ValueError):
+        err("SCHOOL_LAT/SCHOOL_LON must be numeric")
+    if not str(SCHOOL_NAME).strip() or not str(SCHOOL_ADDRESS).strip():
+        err("SCHOOL_NAME and SCHOOL_ADDRESS must be nonempty")
+    for name in ("CAR_FUEL_TYPES", "CAR_BODY_TYPES"):
+        vals = globals().get(name)
+        if (not vals or any(not isinstance(v, str) or v != v.lower() or not v.strip()
+                            for v in vals) or len(set(vals)) != len(vals)):
+            err(f"{name} must contain unique lowercase nonempty strings")
+    if len(set(CAR_SNAPSHOT_FIELDS)) != len(CAR_SNAPSHOT_FIELDS):
+        err("CAR_SNAPSHOT_FIELDS contains duplicate fields")
+    missing_snapshot = {"source", "id", "price_eur", "url"}.difference(CAR_SNAPSHOT_FIELDS)
+    if missing_snapshot:
+        err(f"CAR_SNAPSHOT_FIELDS is missing required field(s): {sorted(missing_snapshot)}")
+    statuses = SS_COM_RETRY_STATUS
+    if (not isinstance(statuses, tuple) or
+            any(not isinstance(x, int) or x < 400 or x > 599 for x in statuses)):
+        err("SS_COM_RETRY_STATUS must be a tuple of HTTP 4xx/5xx integer statuses")
+    for name, hosts in (("FLAT_ALLOWED_HOSTS", FLAT_ALLOWED_HOSTS),
+                        ("CAR_ALLOWED_HOSTS", CAR_ALLOWED_HOSTS)):
+        if not hosts or any(not str(h).strip() or " " in str(h) for h in hosts):
+            err(f"{name} must contain nonempty hostnames")
+
+    # Path sanity. Strict CLI/CI validation only: tests and one-off helpers
+    # deliberately patch these paths to temporary directories at runtime.
+    if include_paths:
+        base = os.path.realpath(BASE_DIR)
+        for name in ("DATA_DIR", "HISTORY_CSV", "SEEN_DEALS_JSON", "LAST_DIGEST_JSON",
+                     "CAR_SEEN_JSON", "CAR_MARKET_SNAPSHOT_JSON", "FLAT_ACTIVE_JSON",
+                     "PRICE_HISTORY_JSON", "GEOCODE_CACHE_JSON", "DIGEST_DIR",
+                     "MAIN_LOCK_FILE"):
+            path = globals().get(name)
+            try:
+                real = os.path.realpath(path)
+                if os.path.commonpath((base, real)) != base:
+                    err(f"{name} escapes BASE_DIR: {path!r}")
+            except (OSError, ValueError, TypeError):
+                err(f"{name} is not a valid filesystem path: {path!r}")
+
+    required_columns = {"scrape_date", "source", "deal_type", "id", "url",
+                        "price_eur", "price_per_m2"}
+    missing_cols = required_columns.difference(HISTORY_COLUMNS)
+    if missing_cols:
+        err(f"HISTORY_COLUMNS is missing required column(s): {sorted(missing_cols)}")
+    return errors
+
+
+def validate_config_or_raise(include_paths=False):
+    """Raise ValueError with all configuration errors, if any."""
+    errors = validate_config(include_paths=include_paths)
+    if errors:
+        raise ValueError("invalid Flat_Searcher config:\n- " + "\n- ".join(errors))
+
+
+if __name__ == "__main__":
+    _errors = validate_config(include_paths=True)
+    if _errors:
+        print("CONFIG ERRORS:")
+        for _e in _errors:
+            print("-", _e)
+        raise SystemExit(1)
+    print("config OK")

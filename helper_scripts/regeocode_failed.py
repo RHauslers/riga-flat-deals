@@ -24,7 +24,7 @@ def main():
     failed = {k: v for k, v in cache.items()
               if (v or {}).get("lat") is None}
     print(f"{len(cache)} cached addresses, {len(failed)} without coordinates")
-    today = date.today().isoformat()
+    today = utils.riga_today().isoformat()
     fixed = still = 0
     for key, _old in sorted(failed.items()):
         street = key.split(":", 2)[2]

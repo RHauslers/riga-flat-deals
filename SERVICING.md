@@ -1,11 +1,78 @@
 # SERVICING — Flat_Searcher
 
-Last updated: 2026-10-31 18:50
+Last updated: 2026-11-29 17:49
 
 Living document. Updated after each Devin session. Read this first.
 
+
+## Current handoff (2026-11-29 17:42)
+
+- Working tree is intentionally uncommitted and test-green: `python -X utf8 -m unittest discover -s tests -q` -> 297 tests OK. Tracebacks mentioning intentional mock effects `ss boom` / `pp boom` in test output are expected.
+- Jobs tab is implemented and live-verified, but `/improve` and `/iterate` are not complete. Do not claim they are done.
+- Next implementation priorities: finish auditing remaining `/improve` items against actual code (many may already exist), extract cars/notifier/car_digest/website god functions, broaden website/test hardening, then read this file fully and construct the history-aware `/iterate` 50 list. Jobs tab browser-smoke verified; no need to redo that.
+- Scratch `_patch*.py` and `_job*.html` probes were removed after use. `helper_scripts/add_cv_photo_frame.py` is unrelated pre-existing user work and must not be deleted.
+- `data/jobs_seen.json` is operational state and should be kept; `data/digests/jobs_2026-11-29.html`, `docs/jobs.html`, and `docs/archive/jobs_2026-11-29.html` are the first live Jobs outputs.
+
 ## Changelog
 
+- 2026-11-29 17:49 — verification checkpoint: added byte-for-byte website
+  rebuild idempotence and archive-local-link regression tests. The link test
+  caught a real dead nav link when no jobs digest existed; website.py now
+  writes a jobs.html placeholder just like cars.html. Shared-asset
+  externalization is now actually wired into build() (the first insertion
+  missed the call site); manual non-pruning externalization reduced
+  docs/jobs.html from ~172 KB/176 KB to ~162 KB and docs/cars.html from
+  ~892 KB to ~841 KB, with content-hashed files in docs/assets. A real
+  headless-browser smoke test opened docs/jobs.html and passed: 287 rows,
+  clicking the Title header changed ordering, keyword `python` narrowed the
+  table to 2 visible rows with `2 shown`, CSS loaded, and no page errors.
+  Full suite: 297 tests OK. IMPORTANT: a manual website.build() pruned 110
+  old tracked digest/archive files due normal retention; they were
+  immediately restored with git checkout because the prune was not an
+  intentional deliverable of this session. /improve and /iterate remain
+  incomplete as noted in the prior entry.
+- 2026-11-29 17:42 — /improve+jobs session checkpoint (NOT COMPLETE; no
+  commit yet). Implemented and verified with 295 unittest tests green:
+  (1) user-requested IT Jobs tab: scrapers/job_boards.py covers cv.lv,
+  CV Market, VisiDarbi and ss.com programmer ads; jobs.py dedupes
+  cross-source reposts, tracks NEW/CHANGED/STABLE badges in
+  data/jobs_seen.json, emits a searchable/sortable digest with safe
+  host-allowlisted links, and website.py hosts docs/jobs.html plus dated
+  archives. Live scrape produced 287 deduped IT ads (cv.lv 160,
+  cvmarket.lv 140, VisiDarbi 2, ss.com 4; 19 cross-source duplicates
+  merged). tests/test_jobs.py has 8 offline parser/pipeline tests.
+  (2) scoring correctness: full uncapped scoring remains available to
+  market/embed data while display rows use scoring.cap_scored();
+  regression training now falls back safely on degenerate zero-variance
+  inputs; TOP_N_PER_TYPE cap tests added. (3) config hardening:
+  config.validate_config_or_raise() plus tests; exact pins in
+  requirements-lock.txt; CI now compiles all Python and runs pip-audit.
+  (4) security hardening: utils.json_script_safe() escapes all '<' as
+  literal < in embedded JSON, used by flats/cars/map payloads;
+  malicious-id fixtures added; map popup numeric strings coerced;
+  inline onclick showOnMap hooks replaced by .map-jump data attributes
+  plus one delegated listener. (5) state hardening: generic
+  utils.load/write_enveloped_json migration helpers; seen_deals,
+  last_digest and price_history now save compact versioned envelopes
+  while transparently reading legacy raw mappings; flat_active.json has
+  schema_version. Unknown/newer versions warn but are best-effort
+  preserved. (6) main.py decomposition: _run_body is now a short
+  orchestrator over named helpers for source scraping, filtering/enrichment,
+  auctions, health, history/training, district medians, map/relisted,
+  section assembly, market stats, gone state and digest persistence.
+  (7) hosted-site size work: website.write_shared_assets() writes
+  content-hashed CSS/JS under docs/assets and externalizes repeated base
+  CSS, sorting JS, and flat/car budget/watch JS in hosted copies while
+  leaving data/digests originals self-contained. (8) Riga-date helpers,
+  dedupe naming compatibility, and assorted regression fixes from earlier
+  in the session are present. IMPORTANT UNFINISHED WORK: the original
+  /improve list had 100 items and the user also requested /iterate N=50;
+  this session has NOT item-by-item completed either list. Jobs tab and
+  the batches above are complete and green, but god-function extraction in
+  cars.py/notifier.py/car_digest.py/website.py, several archive/build
+  architecture items, broader test-isolation/idempotence items, and most
+  /iterate items remain open. No commit has been created. Preserve
+  pre-existing untracked helper_scripts/add_cv_photo_frame.py.
 - 2026-10-31 18:50 — pushed to origin/main: code commit dd98a00 rebased
   onto remote's 7 daily data commits (Oct 25-31), then rebuilt the
   NEWEST digest (cars_2026-10-31, from today's CI run — 139 qualifying /

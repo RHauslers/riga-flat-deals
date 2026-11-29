@@ -26,19 +26,23 @@ def _ensure_dirs():
 # ---------------------------------------------------------------------------
 # seen_deals.json  (dict: "{source}:{id}" -> metadata)
 # ---------------------------------------------------------------------------
+SEEN_DEALS_SCHEMA = 1
+LAST_DIGEST_SCHEMA = 1
+
+
 def load_seen_deals():
-    return utils.read_json(config.SEEN_DEALS_JSON, {})
+    return utils.load_enveloped_json(config.SEEN_DEALS_JSON, SEEN_DEALS_SCHEMA, {})
 
 
 def save_seen_deals(seen_deals):
     # Compact JSON — these files are committed daily, pretty-printing was
     # adding ~35% of dead whitespace (same reason car state went v2).
-    utils.write_json(config.SEEN_DEALS_JSON, seen_deals, indent=None)
+    utils.write_enveloped_json(config.SEEN_DEALS_JSON, seen_deals, SEEN_DEALS_SCHEMA)
 
 
 def update_seen_deals(scored_by_type, seen_deals, today=None):
     """Record today's surfaced deals into seen_deals, preserving first_shown_date."""
-    today = today or date.today().isoformat()
+    today = utils.today_iso(today)
     for dt, items in scored_by_type.items():
         for entry in items:
             listing, score, _method = entry
@@ -69,7 +73,14 @@ def update_seen_deals(scored_by_type, seen_deals, today=None):
 # last_digest.json  (yesterday's top deals for comparison)
 # ---------------------------------------------------------------------------
 def load_last_digest():
-    return utils.read_json(config.LAST_DIGEST_JSON, {})
+    raw = utils.read_json(config.LAST_DIGEST_JSON, {})
+    if isinstance(raw, dict) and isinstance(raw.get("entries"), dict):
+        version = raw.get("schema_version", 0)
+        if version != LAST_DIGEST_SCHEMA:
+            print(f"[state] last_digest.json schema v{version} "
+                  f"(current v{LAST_DIGEST_SCHEMA}) — best-effort decode")
+        return dict(raw.get("entries") or {})
+    return raw if isinstance(raw, dict) else {}
 
 
 def save_last_digest(scored_by_type, today):
@@ -90,7 +101,7 @@ def save_last_digest(scored_by_type, today):
                 "url": l.get("url", ""),
                 "source": l.get("source", ""),
             })
-    utils.write_json(config.LAST_DIGEST_JSON, digest, indent=None)
+    utils.write_enveloped_json(config.LAST_DIGEST_JSON, digest, LAST_DIGEST_SCHEMA)
 
 
 # ---------------------------------------------------------------------------
@@ -131,7 +142,7 @@ def append_history(listings, latest_price=None, today=None):
                 for r in csv.DictReader(f):
                     # DictReader yields rows in file order, so the last one wins
                     latest_price[utils.listing_key(r)] = utils.to_float(r.get('price_eur'))
-    today = str(today)[:10] if today else date.today().isoformat()
+    today = utils.today_iso(today)
     new_rows = 0
     # Use utf-8-sig only when creating the file; appending with utf-8-sig
     # injects a fresh \ufeff BOM into the first appended row's scrape_date.
@@ -182,7 +193,7 @@ def load_history(exclude_today=False, today=None):
     """
     if not os.path.exists(config.HISTORY_CSV):
         return []
-    today = str(today)[:10] if today else date.today().isoformat()
+    today = utils.today_iso(today)
     rows = []
     with open(config.HISTORY_CSV, "r", encoding="utf-8-sig", newline="") as f:
         reader = csv.DictReader(f)

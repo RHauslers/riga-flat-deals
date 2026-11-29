@@ -22,10 +22,9 @@ import utils
 import web_style
 from utils import safe_url
 
-def _now_header_str():
-    """Digest header timestamp: date + time in Riga (falls back to UTC)."""
-    return utils.riga_now_str()
 
+def _flat_safe_url(url):
+    return safe_url(url, config.FLAT_ALLOWED_HOSTS)
 
 # ---------------------------------------------------------------------------
 # formatting helpers
@@ -35,7 +34,7 @@ def _fmt_price(v, price_unit=None):
         unit = f"/{price_unit}" if price_unit and price_unit != "mon" else ""
         return f"{float(v):,.0f} EUR{unit}".replace(",", " ")
     except (TypeError, ValueError):
-        return str(v)
+        return utils.esc(str(v))
 
 
 def _fmt_ppu(v):
@@ -111,17 +110,17 @@ def _t(v):
 def _source_link(listing, extra=""):
     """<a href=...>source</a> with an https-only allow-list on the href.
     Cross-source duplicates append a grey '(also on X)' hint."""
-    url = safe_url(listing.get("url"))
+    url = _flat_safe_url(listing.get("url"))
     src = _t(listing.get("source", ""))
     also = listing.get("also_on") or []
     also_html = ""
     for o in also:
         name = (o.get("source") if isinstance(o, dict) else str(o)) or "?"
-        o_url = safe_url(o.get("url")) if isinstance(o, dict) else ""
+        o_url = _flat_safe_url(o.get("url")) if isinstance(o, dict) else ""
         tip = _t(f"Same flat also listed on {name}")
         if o_url:
             also_html += (f" <a href='{_t(o_url)}' class='badge b-src' "
-                          f"rel='noopener noreferrer' title='{tip}'>"
+                          f"target='_blank' rel='noopener noreferrer' title='{tip}'>"
                           f"also on {_t(name)}</a>")
         else:
             also_html += (f" <span class='badge b-src' title='{tip}'>"
@@ -130,19 +129,19 @@ def _source_link(listing, extra=""):
     if ch and ch.get("price") and listing.get("price_eur"):
         diff = listing["price_eur"] - ch["price"]
         if diff > 0:
-            ch_url = safe_url(ch.get("url"))
+            ch_url = _flat_safe_url(ch.get("url"))
             tag = "a" if ch_url else "span"
-            href = f" href='{_t(ch_url)}' rel='noopener noreferrer'" \
+            href = f" href='{_t(ch_url)}' target='_blank' rel='noopener noreferrer'" \
                 if ch_url else ""
             also_html += (
                 f" <{tag}{href} class='badge b-cheap' "
-                f"title='Same flat listed for {_t(_fmt_price(ch['price']))} "
+                f"title='Same flat listed for {_fmt_price(ch['price'])} "
                 f"on {_t(str(ch.get('source') or '?'))}'>"
                 f"−{_fmt_price(diff)} on "
                 f"{_t(str(ch.get('source') or '?'))}</{tag}>")
     if not url:
         return f"{src}{extra}{also_html}"
-    return (f"<a href='{_t(url)}' rel='noopener noreferrer'>{src}</a>"
+    return (f"<a href='{_t(url)}' target='_blank' rel='noopener noreferrer'>{src}</a>"
             f"{extra}{also_html}")
 
 
@@ -153,12 +152,13 @@ def _map_link(listing, color="var(--link)"):
     if listing.get('lat') is None or listing.get('lon') is None:
         return ""
     marker_id = utils.listing_key(listing)
-    # json.dumps makes it a JS string literal; esc() then makes the
-    # attribute HTML-safe — a raw quote in a scraped ad id would break
-    # (or inject into) the onclick.
-    marker_js = utils.esc(json.dumps(marker_id))
-    return (f" <a href=\"#\" onclick=\"showOnMap({marker_js});"
-            f"return false\" style=\"font-size:11px;color:{color}\">map</a>")
+    # Data-attribute + delegated listener: no inline onclick means a scraped
+    # ad id cannot become executable JavaScript, while the normal anchor still
+    # jumps to the map when JS is disabled.
+    marker_attr = utils.esc(str(marker_id))
+    return (f" <a href=\"#map-container\" class=\"map-jump\" "
+            f"data-marker-id=\"{marker_attr}\" "
+            f"style=\"font-size:11px;color:{color}\">map</a>")
 
 
 def _motivated_chips(listing, price_data):
@@ -355,7 +355,7 @@ def _get_listing_age(listing, price_data=None, today=None):
         Change: % delta first_price -> current ask."""
         if days is None:
             try:
-                days = ((today or date.today())
+                days = (utils.coerce_date(today)
                         - date.fromisoformat((date_str or '')[:10])).days
             except ValueError:
                 days = None
@@ -448,7 +448,7 @@ def _hero_card_html(items, price_data=None):
              _relisted_chip(listing) + _vs_district_chip(listing) +
              _floor_caution_chip(listing))
     score_str = f"{score:+.2f}" if score is not None else "-"
-    u = safe_url(listing.get("url"))
+    u = _flat_safe_url(listing.get("url"))
     head_txt = f"{_t(listing.get('district',''))} — {_fmt_price(listing.get('price_eur'))}"
     head_link = (f"<a href='{_t(u)}' target='_blank' rel='noopener noreferrer'>"
                  f"{head_txt}</a>" if u else head_txt)
@@ -734,9 +734,9 @@ def build_gone_html(gone, price_data=None, today=None):
         return ""
     price_data = price_data or {}
     try:
-        today_d = date.fromisoformat(str(today)) if today else date.today()
+        today_d = utils.coerce_date(today)
     except ValueError:
-        today_d = date.today()
+        today_d = utils.riga_today()
 
     rows = []
     for i, r in enumerate(gone):
@@ -744,7 +744,7 @@ def build_gone_html(gone, price_data=None, today=None):
         entry = price_data.get(r.get("k")) or {}
         days = utils.days_since(entry.get("first_seen"), today_d)
         listed = f"{days} d" if days is not None else "?"
-        url = safe_url(r.get("u"))
+        url = _flat_safe_url(r.get("u"))
         link = (f'<a href="{_t(url)}" target="_blank" '
                 f'rel="noopener noreferrer">view</a>') if url else "-"
         src_raw = r.get("k", "").split(":", 1)[0]
@@ -1047,7 +1047,7 @@ def _watch_star(listing):
     src, lid = listing.get("source"), listing.get("id")
     if not src or lid is None:
         return ""
-    url = safe_url(listing.get("url"))
+    url = _flat_safe_url(listing.get("url"))
     bits = [str(listing.get("street") or listing.get("district") or "?")]
     if listing.get("rooms") is not None:
         bits.append(f"{listing['rooms']} r")
@@ -1103,7 +1103,7 @@ def _flat_market_data_html(all_scored, all_listings=None, price_data=None,
     price_data = price_data or {}
 
     def _row(listing, score, force_dtype=None):
-        url = safe_url(listing.get("url"))
+        url = _flat_safe_url(listing.get("url"))
         key = utils.listing_key(listing)
         info = utils.flat_motivated(price_data.get(key))
         drop = mot = low = None
@@ -1133,7 +1133,7 @@ def _flat_market_data_html(all_scored, all_listings=None, price_data=None,
             for o in listing["also_on"]:
                 if isinstance(o, dict):
                     also.append({"source": o.get("source"),
-                                 "url": safe_url(o.get("url")),
+                                 "url": _flat_safe_url(o.get("url")),
                                  "price_eur": o.get("price_eur")})
                 else:
                     also.append({"source": str(o), "url": ""})
@@ -1142,7 +1142,7 @@ def _flat_market_data_html(all_scored, all_listings=None, price_data=None,
         if isinstance(ch, dict) and ch.get("price"):
             cheaper = {"price": ch.get("price"),
                        "source": ch.get("source"),
-                       "url": safe_url(ch.get("url"))}
+                       "url": _flat_safe_url(ch.get("url"))}
         dtype = force_dtype or (
             "auction" if listing.get("series") == "Auction"
             else listing.get("deal_type"))
@@ -1198,7 +1198,7 @@ def _flat_market_data_html(all_scored, all_listings=None, price_data=None,
         "extra": extra,
     }
     text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    text = text.replace("</", "<\\/")
+    text = utils.json_script_safe(text)
     return ('<script type="application/json" id="flat-listings-data">'
             + text + "</script>")
 
@@ -1249,7 +1249,7 @@ def build_stale_html(all_listings, price_data, top_n=None, today=None):
     rows = []
     for idx, (l, days) in enumerate(rows_src[:top_n]):
         zebra = ' class="z"' if idx % 2 else ''
-        url = utils.safe_url(l.get('url', ''))
+        url = _flat_safe_url(l.get('url', ''))
         title = _t(l.get('street') or l.get('title') or l.get('district') or '?')
         title_cell = (f"<a href='{_t(url)}' target='_blank' "
                       f"rel='noopener noreferrer'>{title}</a>"
@@ -1308,7 +1308,7 @@ def build_price_cuts_html(all_listings, price_data, top_n=None):
         mot = (web_style.motivated_badge()
                if utils.flat_is_motivated(info) else "")
         days = f"{info['days']}d" if info.get("days") else "?"
-        url = utils.safe_url(l.get('url', ''))
+        url = _flat_safe_url(l.get('url', ''))
         title = _t(l.get('street') or l.get('title') or l.get('district') or '?')
         title_cell = (f"<a href='{_t(url)}' target='_blank' "
                       f"rel='noopener noreferrer'>{title}</a>"
@@ -1361,11 +1361,11 @@ def build_html(main_deals, still_active, comparison_html, status_note,
                source_counts=None, health_pairs=None, n_auctions=None,
                auctions_failed=False, n_gone=None, market_pulse=None,
                today=None, auctions=None):
-    today = today or date.today().isoformat()
+    today = utils.today_iso(today)
     # date object for the per-row "Listed Nd" math — one clock reading for
     # the whole digest (a run crossing midnight stays self-consistent).
     _today_d = date.fromisoformat(str(today)[:10])
-    run_time = _now_header_str()
+    run_time = utils.riga_now_str()
     sections = []
 
     for dt in config.DEAL_TYPES:
@@ -1549,7 +1549,7 @@ def build_html(main_deals, still_active, comparison_html, status_note,
 <p>Districts: {', '.join(config.DISTRICTS.keys())} &middot; Sources:
 ss.com, city24.lv{', izsoles.ta.gov.lv (auctions)' if config.IZSOLES_ENABLED else ''}</p>
 <p class="note">Scoring: {status_note}</p>
-<p class="note">Sale ranking: 50% deal score + 50% walking distance to
+<p class="note">Sale ranking: {int(round((1 - config.PROXIMITY_WEIGHT) * 100))}% deal score + {int(round(config.PROXIMITY_WEIGHT * 100))}% walking distance to
 {config.SCHOOL_NAME} (shown in the Distance column). Sales only —
 rentals are out of scope. New builds excluded.</p>
 {coverage_note}
@@ -1611,8 +1611,8 @@ def _build_map_html(markers):
             "school": is_school,
         })
 
-    # '</' -> '<\/' so a popup string can never terminate the <script> tag
-    js_data = json.dumps(js_markers, ensure_ascii=False).replace("</", "<\\/")
+    # Escape every "<" so popup text can never terminate the <script> tag
+    js_data = utils.json_script_safe(json.dumps(js_markers, ensure_ascii=False))
     n_school = sum(1 for m in js_markers if m["school"])
     n_list = len(js_markers) - n_school
     map_title = (f"Map ({n_list} listings"
@@ -1674,6 +1674,12 @@ function showOnMap(markerId) {{
     behavior: 'smooth', block: 'start'
   }});
 }}
+document.addEventListener('click', function(ev) {{
+  var a = ev.target.closest && ev.target.closest('a.map-jump');
+  if (!a) return;
+  ev.preventDefault();
+  showOnMap(a.getAttribute('data-marker-id'));
+}});
 </script>
 """
 
@@ -1697,7 +1703,7 @@ def save_digest(main_deals, still_active, comparison_html, status_note,
                       auctions_failed=auctions_failed, n_gone=n_gone,
                       market_pulse=market_pulse, today=today,
                       auctions=auctions)
-    today = today or date.today().isoformat()
+    today = utils.today_iso(today)
     digest_path = os.path.join(config.DIGEST_DIR, f"digest_{today}.html")
     utils.write_text(digest_path, html)
     info = f"digest saved to {digest_path}"

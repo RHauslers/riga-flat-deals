@@ -8,7 +8,7 @@ run() -> status string:
   2. Keep only listings passing car_value.eligible (per-source raw/eligible
      counts and drop reasons are recorded for the digest). A source that
      raises OR yields zero eligible listings is marked failed for this run.
-  3. Cross-source dedupe BEFORE scoring (car_value.dedupe_cross_source).
+  3. Cross-source dedupe BEFORE scoring (car_value.dedupe_car_listings).
   4. Score all affordable candidates against comparable current asking
      prices (car_value.score_and_rank).
   5. Annotate NEW / PRICE DROP / STILL ACTIVE / REAPPEARED badges from
@@ -168,7 +168,7 @@ def load_snapshot(path=None):
 
 def _badge(entry, price, today=None):
     """Badge for a qualified listing based on its previous shown state."""
-    today = today or date.today().isoformat()
+    today = utils.today_iso(today)
     yesterday = (date.fromisoformat(today) - timedelta(days=1)).isoformat()
     if not entry or not entry.get("last_shown"):
         return "NEW"
@@ -200,7 +200,8 @@ def _save_digest(html_text, today):
 
 def run(today=None):
     """Daily car scan. Returns a status string."""
-    today = today or date.today().isoformat()
+    config.validate_config_or_raise()
+    today = utils.today_iso(today)
     print(f"[cars] car scan {today}")
 
     raw = {}
@@ -272,7 +273,7 @@ def run(today=None):
     prev_snapshot = load_snapshot()  # before we overwrite: yesterday's ids
                                    # feed the "gone since yesterday" section
 
-    deduped, n_merged = car_value.dedupe_cross_source(eligible_listings)
+    deduped, n_merged = car_value.dedupe_car_listings(eligible_listings)
     if n_merged:
         print(f"[cars] merged {n_merged} cross-source duplicate(s)")
 

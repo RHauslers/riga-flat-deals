@@ -31,7 +31,7 @@ import web_style
 
 DOCS_DIR = os.path.join(config.BASE_DIR, "docs")
 ARCHIVE_DIR = os.path.join(DOCS_DIR, "archive")
-DIGEST_FILE_RE = re.compile(r"^(?:digest|cars)_(\d{4}-\d{2}-\d{2})\.html$")
+DIGEST_FILE_RE = re.compile(r"^(?:digest|cars|jobs)_(\d{4}-\d{2}-\d{2})\.html$")
 
 
 def _ensure_dirs():
@@ -47,7 +47,7 @@ def prune_old_digests(today=None, keep_days=None):
     keep_days = config.ARCHIVE_KEEP_DAYS if keep_days is None else keep_days
     if not keep_days or keep_days <= 0:
         return 0
-    today = date.fromisoformat(today) if isinstance(today, str) else (today or date.today())
+    today = utils.coerce_date(today)
     cutoff = (today - timedelta(days=keep_days)).isoformat()
     removed = 0
     for folder in (config.DIGEST_DIR, ARCHIVE_DIR):
@@ -99,6 +99,7 @@ def _nav_html(prefix, active):
         '<nav class="site-nav" aria-label="Sections">'
         f'<a href="{prefix}index.html"{_cls("flats")}{flats_cur}>Flats</a>'
         f'<a href="{prefix}cars.html"{_cls("cars")}{cars_cur}>Cars</a>'
+        f'<a href="{prefix}jobs.html"{" class='on'" if active == "jobs" else ""}{" aria-current=\"page\"" if active == "jobs" else ""}>IT jobs</a>'
         f'<a href="{prefix}market.html"{_cls("market")}{market_cur}>Market</a>'
         f'<a href="{prefix}archive.html">Archive</a>'
         '</nav>\n'
@@ -180,6 +181,104 @@ def _inject_nav(path, active, prefix, extra_top=""):
         pass
 
 
+def write_shared_assets():
+    """Write content-hashed shared CSS/JS assets into docs/assets/.
+
+    Dated digest originals stay self-contained for robustness; hosted copies
+    are externalized so the daily git commit no longer repeats the same large
+    CSS/JS payloads in every archive HTML file.
+    """
+    import hashlib
+    import notifier
+    import car_digest
+
+    asset_dir = os.path.join(DOCS_DIR, "assets")
+    os.makedirs(asset_dir, exist_ok=True)
+    bodies = {
+        "site": ("site", "css", web_style.css_text()),
+        "sort": ("sort", "js", web_style.SORT_JS),
+        "flat-budget": ("flat-budget", "js", notifier.FLAT_BUDGET_JS),
+        "flat-watch": ("flat-watch", "js", notifier.FLAT_WATCH_JS),
+        "car-budget": ("car-budget", "js", car_digest.CAR_BUDGET_JS),
+        "car-watch": ("car-watch", "js", car_digest.CAR_WATCH_JS),
+    }
+    out = {}
+    for key, (stem, ext, body) in bodies.items():
+        digest = hashlib.sha256(body.encode("utf-8")).hexdigest()[:12]
+        name = f"{stem}.{digest}.{ext}"
+        path = os.path.join(asset_dir, name)
+        if not os.path.exists(path):
+            utils.write_text(path, body)
+        out[key] = name
+        prefix = f"{stem}."
+        suffix = f".{ext}"
+        for old in os.listdir(asset_dir):
+            if (old.startswith(prefix) and old.endswith(suffix)
+                    and old != name and len(old) == len(name)):
+                try:
+                    os.remove(os.path.join(asset_dir, old))
+                except OSError:
+                    pass
+    return out
+
+
+def _externalize_shared_assets(path, prefix, assets):
+    """Replace repeated inline CSS/JS in one hosted copy with asset links."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            content = f.read()
+    except OSError:
+        return
+    original = content
+    css = web_style.css_text()
+    css_link = f'<link rel="stylesheet" href="{prefix}assets/{assets["site"]}">'
+    exact = f"<style>{css}</style>"
+    if exact in content:
+        content = content.replace(exact, css_link, 1)
+    elif f"<style>{css}" in content:
+        # Preserve page-specific extra CSS while sharing the repeated base.
+        content = content.replace(f"<style>{css}", css_link + "<style>", 1)
+
+    sort_block = "<script>\n" + web_style.SORT_JS + "\n</script>"
+    sort_link = f'<script src="{prefix}assets/{assets["sort"]}" defer></script>'
+    content = content.replace(sort_block, sort_link, 1)
+
+    # Budget/watch scripts are constants in their digest modules. Externalize
+    # only exact complete elements so embedded JSON or page-specific scripts
+    # are untouched.
+    import notifier
+    import car_digest
+    script_bodies = (
+        ("flat-budget-js", "flat-budget", notifier.FLAT_BUDGET_JS),
+        ("flat-watch-js", "flat-watch", notifier.FLAT_WATCH_JS),
+        ("car-budget-js", "car-budget", car_digest.CAR_BUDGET_JS),
+        ("car-watch-js", "car-watch", car_digest.CAR_WATCH_JS),
+    )
+    for element_id, key, body in script_bodies:
+        inline = f'<script id="{element_id}">{body}</script>'
+        external = (f'<script id="{element_id}" src="{prefix}assets/{assets[key]}" '
+                    f'defer></script>')
+        content = content.replace(inline, external, 1)
+    if content != original:
+        try:
+            utils.write_text(path, content)
+        except OSError:
+            pass
+
+
+def _externalize_hosted_assets(assets):
+    """Externalize shared assets in live tabs and archived hosted copies."""
+    for name in ("index.html", "cars.html", "jobs.html", "market.html"):
+        path = os.path.join(DOCS_DIR, name)
+        if os.path.exists(path):
+            _externalize_shared_assets(path, "", assets)
+    if os.path.isdir(ARCHIVE_DIR):
+        for name in os.listdir(ARCHIVE_DIR):
+            if name.endswith(".html"):
+                _externalize_shared_assets(
+                    os.path.join(ARCHIVE_DIR, name), "../", assets)
+
+
 def _stale_digest_banner(label, digest_date, today):
     """Prominent warning shown on a tab when its newest digest is not
     today's (e.g. the daily run failed before saving)."""
@@ -204,6 +303,23 @@ def _cars_placeholder_html():
 {_nav_html("", "cars")}
 <h1>Riga car deals</h1>
 <p>Not generated yet — the car digest has not run yet.</p>
+<p><a href="archive.html">Browse the archive</a></p>
+</body></html>"""
+
+
+def _jobs_placeholder_html():
+    """Shown on the IT jobs tab until the first jobs digest exists."""
+    _STYLE = web_style.style_block()
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Riga IT jobs</title>
+{_STYLE}</head><body>
+{web_style.THEME_TOGGLE_HTML}
+{web_style.TOP_BTN_HTML}
+{_nav_html("", "jobs")}
+<h1>Riga IT jobs</h1>
+<p>Not generated yet — the jobs scan has not run yet.</p>
 <p><a href="archive.html">Browse the archive</a></p>
 </body></html>"""
 
@@ -297,7 +413,7 @@ def build(today=None):
     The originals in data/digests/ are never modified — the Flats/Cars tab
     bar is injected only into the hosted copies."""
     _ensure_dirs()
-    today = str(today)[:10] if today else date.today().isoformat()
+    today = utils.today_iso(today)
     today_d = date.fromisoformat(today)
     prune_old_digests(today)
 
@@ -356,6 +472,30 @@ def build(today=None):
         utils.write_text(os.path.join(DOCS_DIR, "cars.html"),
                          _cars_placeholder_html())
 
+    job_digests = sorted(
+        f for f in os.listdir(config.DIGEST_DIR)
+        if f.startswith(config.JOBS_DIGEST_PREFIX) and f.endswith(".html")
+    )
+    job_archive_name = None
+    job_stale_banner = ""
+    job_date = None
+    if job_digests:
+        latest_job = job_digests[-1]
+        latest_job_path = os.path.join(config.DIGEST_DIR, latest_job)
+        job_date = _digest_date(latest_job, config.JOBS_DIGEST_PREFIX.rstrip("_")) or today
+        shutil.copy2(latest_job_path, os.path.join(DOCS_DIR, "jobs.html"))
+        job_archive_name = f"{config.JOBS_DIGEST_PREFIX}{job_date}.html"
+        shutil.copy2(latest_job_path, os.path.join(ARCHIVE_DIR, job_archive_name))
+        for f in job_digests:
+            dest = os.path.join(ARCHIVE_DIR, f)
+            if not os.path.exists(dest):
+                shutil.copy2(os.path.join(config.DIGEST_DIR, f), dest)
+        if job_date != today:
+            job_stale_banner = _stale_digest_banner("jobs", job_date, today)
+    else:
+        utils.write_text(os.path.join(DOCS_DIR, "jobs.html"),
+                         _jobs_placeholder_html())
+
     # Archive copies of car digests lose the ~800 KB embedded market JSON
     # (the budget tool is a live-page feature; tables stay intact).
     _strip_archive_embeds()
@@ -378,6 +518,8 @@ def build(today=None):
                 extra_top=flat_stale_banner)
     _inject_nav(os.path.join(DOCS_DIR, "cars.html"), "cars", "",
                 extra_top=car_stale_banner)
+    _inject_nav(os.path.join(DOCS_DIR, "jobs.html"), "jobs", "",
+                extra_top=job_stale_banner)
 
     # Prev/next day navigation: recomputed on every build (so links never
     # point at pruned days) into hosted copies only.
@@ -431,6 +573,8 @@ def build(today=None):
         elif f.startswith("cars_") and f.endswith(".html"):
             p = os.path.join(ARCHIVE_DIR, f)
             _inject_nav(p, "cars", "../")
+        elif f.startswith(config.JOBS_DIGEST_PREFIX) and f.endswith(".html"):
+            _inject_nav(os.path.join(ARCHIVE_DIR, f), "jobs", "../")
             d = _digest_date(f, "cars")
             if d:
                 _refresh_daynav(
@@ -446,6 +590,11 @@ def build(today=None):
     car_archive_files = sorted(
         [f for f in os.listdir(ARCHIVE_DIR)
          if f.startswith("cars_") and f.endswith(".html")],
+        reverse=True,
+    )
+    job_archive_files = sorted(
+        [f for f in os.listdir(ARCHIVE_DIR)
+         if f.startswith(config.JOBS_DIGEST_PREFIX) and f.endswith(".html")],
         reverse=True,
     )
 
@@ -491,6 +640,19 @@ def build(today=None):
     car_rows_html = "\n".join(car_rows) if car_rows else \
         '<tr><td colspan="2">Not generated yet.</td></tr>'
 
+    job_rows = []
+    for f in job_archive_files:
+        d = _digest_date(f, "jobs") or f
+        label = escape(d)
+        if f == job_archive_name:
+            label += " (today)" if d == today else " (latest)"
+        job_rows.append(
+            f"<tr><td><b><a href='archive/{escape(f)}'>{label}</a></b></td>"
+            f"<td class='note'>IT job digest</td></tr>"
+        )
+    job_rows_html = "\n".join(job_rows) if job_rows else \
+        '<tr><td colspan="2">Not generated yet.</td></tr>'
+
     # Coverage strip for the last ARCHIVE_GAP_DAYS days: green = both
     # digests, amber = only one source, red = no scan at all (run failed
     # or never ran). Makes CI gaps visible at a glance.
@@ -519,6 +681,7 @@ def build(today=None):
         "<div class='kpis'>"
         + web_style.kpi("flat digests", len(archive_files))
         + web_style.kpi("car digests", len(car_archive_files))
+        + web_style.kpi("job digests", len(job_archive_files))
         + web_style.kpi(f"{config.ARCHIVE_GAP_DAYS}d complete",
                         f"{n_both}/{config.ARCHIVE_GAP_DAYS}",
                         "good" if n_both == config.ARCHIVE_GAP_DAYS else "warn")
@@ -548,6 +711,11 @@ def build(today=None):
 <tr><th>Date</th><th>Summary</th></tr>
 {car_rows_html}
 </table></div>
+<div class='card'><h2>IT job digests ({len(job_archive_files)} total)</h2>
+<table>
+<tr><th>Date</th><th>Summary</th></tr>
+{job_rows_html}
+</table></div>
 <hr><p class="note">Generated by Flat_Searcher on {today}. Digests are kept
 for {config.ARCHIVE_KEEP_DAYS} days.</p>
 </body></html>"""
@@ -556,7 +724,8 @@ for {config.ARCHIVE_KEEP_DAYS} days.</p>
 
     print(f"[site] built: index.html ({'digest ' + latest_date if latest_date else 'no flat digest'}), cars.html "
           f"({car_archive_name or 'placeholder'}), archive.html "
-          f"({len(archive_files)} flat + {len(car_archive_files)} car digests)")
+          f"({len(archive_files)} flat + {len(car_archive_files)} car + "
+          f"{len(job_archive_files)} job digests)")
 
 
 if __name__ == "__main__":

@@ -78,8 +78,11 @@ def proximity_score(listing):
     d = distance_to_school(listing)
     if d is None:
         return 0.0
-    # +2.0 at 0km, decreasing by ~1.0 per km, floor at -1.5
-    return max(-1.5, 2.0 - d)
+    span = max(0.1, utils.to_float(config.PROXIMITY_MAX_KM, 3.5))
+    near = utils.to_float(config.PROXIMITY_NEAR_POINTS, 2.0)
+    far = utils.to_float(config.PROXIMITY_FAR_POINTS, -1.5)
+    # Linear interpolation: `near` at 0 km, `far` at PROXIMITY_MAX_KM.
+    return max(far, near + (far - near) * (d / span))
 
 
 def load_cache():
@@ -271,7 +274,7 @@ def enrich_coordinates(listings, today=None):
     Also saves the geocode cache.
     """
     cache = load_cache()
-    today = today or date.today().isoformat()
+    today = utils.today_iso(today)
     n_geocoded = 0
     n_cached = 0
     n_skipped = 0
@@ -348,11 +351,11 @@ def get_map_data(listings):
         if lat is None or lon is None:
             continue
 
-        price = listing.get("price_eur", 0) or 0
+        price = utils.to_float(listing.get("price_eur"), 0) or 0
         deal_type = _e(listing.get("deal_type", ""))
         score = listing.get("_score")  # may not be set yet
         source = _e(listing.get("source", ""))
-        url = safe_url(listing.get("url", ""))
+        url = safe_url(listing.get("url", ""), config.FLAT_ALLOWED_HOSTS)
         district = _e(listing.get("district", ""))
         rooms = listing.get("rooms", "?")
         area = listing.get("area_m2", "?")
@@ -370,8 +373,9 @@ def get_map_data(listings):
             f"{rooms_disp} rooms &middot; {area_disp} m² &middot; floor {floor_disp}<br>"
             f"<b style='font-size:15px'>{price:,.0f} EUR</b>"
         )
-        if listing.get("price_per_m2"):
-            popup += f" <span style='color:var(--muted,#666)'>({listing['price_per_m2']:.0f} EUR/m²)</span>"
+        _ppu = utils.to_float(listing.get("price_per_m2"))
+        if _ppu:
+            popup += f" <span style='color:var(--muted,#666)'>({_ppu:.0f} EUR/m²)</span>"
         if score is not None:
             popup += f"<br>Deal score: <b>{score:+.2f}</b>"
         if listing.get("street"):
@@ -384,12 +388,12 @@ def get_map_data(listings):
             if listing.get("ownership_share"):
                 popup += (f"<br><b style='color:var(--bad,#c0392b)'>SHARE: "
                           f"{_e(listing['ownership_share'])} of the flat</b>")
-            if listing.get("auction_start_price"):
-                popup += (f"<br>Start: "
-                          f"{listing['auction_start_price']:,.0f} EUR")
-            if listing.get("auction_current_bid"):
-                popup += (f"<br>Current bid: "
-                          f"{listing['auction_current_bid']:,.0f} EUR")
+            _start_price = utils.to_float(listing.get("auction_start_price"))
+            if _start_price:
+                popup += f"<br>Start: {_start_price:,.0f} EUR"
+            _bid = utils.to_float(listing.get("auction_current_bid"))
+            if _bid:
+                popup += f"<br>Current bid: {_bid:,.0f} EUR"
             if listing.get("auction_end"):
                 popup += f"<br>Ends: {_e(listing['auction_end'])}"
         if url:
@@ -415,8 +419,8 @@ def get_school_marker():
     """A special marker for the school, rendered distinctly on the map."""
     popup = (
         f"<div style='font-family:Arial,sans-serif;font-size:13px;min-width:200px'>"
-        f"<b>{config.SCHOOL_NAME}</b><br>"
-        f"{config.SCHOOL_ADDRESS}<br>"
+        f"<b>{_e(config.SCHOOL_NAME)}</b><br>"
+        f"{_e(config.SCHOOL_ADDRESS)}<br>"
         f"<span style='color:var(--muted,#666)'>Reference point for proximity ranking</span>"
         f"</div>"
     )

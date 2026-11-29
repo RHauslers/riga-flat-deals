@@ -150,6 +150,13 @@ def _regression_scores(new_listings, history_rows):
     X = np.array(X_rows, dtype=float)
     y = np.array(y_rows, dtype=float)
 
+    # Degenerate training data (all identical prices, or no numeric/feature
+    # variance at all) produces a meaningless zero-residual model: the ridge
+    # solve succeeds, but every score is noise. Fall back to the transparent
+    # €/m² z-score instead.
+    if y.std() <= 0 or X.size == 0 or float(np.var(X).sum()) <= 0:
+        return None
+
     # drop extreme price outliers from training
     mu, sd = y.mean(), y.std()
     if sd > 0:
@@ -195,10 +202,12 @@ def _regression_scores(new_listings, history_rows):
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
-def score_and_rank(new_listings, history):
+def score_and_rank(new_listings, history, top_n=config.TOP_N_PER_TYPE):
     """Score new listings and return the top N per deal_type, sorted best first.
 
     Returns dict: deal_type -> list of (listing, score, method) tuples.
+    top_n=None keeps the full ranked list (used for the browser market embed);
+    the default preserves the digest's display cap.
 
     Daily rentals (price_unit='day') are excluded from the regression model
     training baseline and from district median calculations, since their
@@ -206,7 +215,7 @@ def score_and_rank(new_listings, history):
     the fallback z-score against monthly listings) so they appear in the
     digest with a SHORT-TERM badge, but they won't dominate the ranking.
 
-    SALE listings are ranked by a 50/50 blend of deal score and proximity
+    SALE listings are ranked by a configurable deal/proximity blend of deal score and proximity
     to the target school (Rīgas Ziemeļvalstu ģimnāzija) — see geocode.py.
     Rent listings are ranked by deal score alone.
     """
@@ -244,8 +253,16 @@ def score_and_rank(new_listings, history):
             scored = blended
 
         scored.sort(key=lambda t: t[1], reverse=True)
-        result[dt] = scored[: config.TOP_N_PER_TYPE]
+        result[dt] = scored[:top_n] if top_n is not None else scored
     return result
+
+
+def cap_scored(scored_by_type, top_n=config.TOP_N_PER_TYPE):
+    """Return a display-capped copy of a score_and_rank result."""
+    if top_n is None:
+        return {dt: list(items) for dt, items in (scored_by_type or {}).items()}
+    return {dt: list(items)[:top_n]
+            for dt, items in (scored_by_type or {}).items()}
 
 
 def model_status(history):

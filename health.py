@@ -33,7 +33,7 @@ def update_streaks(statuses, today=None, path=None):
     {key: fail_days} for streaks >= 2 — a 1-day blip stays quiet, a
     persistent outage escalates onto the digest banner.
     """
-    today = today or _date.today().isoformat()
+    today = utils.today_iso(today)
     path = path or config.HEALTH_STATE_JSON
     st = utils.read_json(path, {})
     out = {}

@@ -49,7 +49,7 @@ def _max_year(today=None):
             return date.fromisoformat(str(today)[:10]).year + 1
         except ValueError:
             pass
-    return date.today().year + 1
+    return utils.riga_today().year + 1
 
 
 def eligible(listing, max_price=None, today=None):
@@ -119,7 +119,7 @@ def _same_car(a, b):
     return True
 
 
-def dedupe_cross_source(listings):
+def dedupe_car_listings(listings):
     result = []
     seen_ids = set()
     # _same_car only ever matches within one (make, model, year, fuel)

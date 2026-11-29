@@ -1,0 +1,9 @@
+# Exact dependency lock used by CI (generated 2026-11-29).
+# Update deliberately with: python -m pip install -U -r requirements.txt && pip freeze ...
+requests==2.34.2
+beautifulsoup4==4.15.0
+lxml==6.1.3
+numpy==2.4.5
+playwright==1.62.0
+pyperclip==1.11.0
+tzdata==2026.2

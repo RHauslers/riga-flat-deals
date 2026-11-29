@@ -48,7 +48,7 @@ def classify(scored_by_type, seen_deals, last_digest, today=None):
     Each still_active entry: (listing, score, method)
     """
     today = date.fromisoformat(today) if isinstance(today, str) \
-        else (today or date.today())
+        else utils.coerce_date(today)
     main_deals = {}
     still_active = {}
 

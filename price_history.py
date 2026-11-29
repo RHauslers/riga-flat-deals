@@ -171,15 +171,18 @@ def fetch_cenumednieks(ss_id, today=None):
 # ---------------------------------------------------------------------------
 # Price history storage (data/price_history.json)
 # ---------------------------------------------------------------------------
+PRICE_HISTORY_SCHEMA = 1
+
+
 def load_price_history():
-    """Load the full price history cache. Returns dict keyed by listing key."""
-    return utils.read_json(config.PRICE_HISTORY_JSON, {})
+    """Load the full price history cache (legacy raw maps migrate on save)."""
+    return utils.load_enveloped_json(config.PRICE_HISTORY_JSON, PRICE_HISTORY_SCHEMA, {})
 
 
 def save_price_history(data):
     # Compact JSON — the file is committed daily and pretty-printing was
     # adding ~35% dead whitespace (same reason car state went v2).
-    utils.write_json(config.PRICE_HISTORY_JSON, data, indent=None)
+    utils.write_enveloped_json(config.PRICE_HISTORY_JSON, data, PRICE_HISTORY_SCHEMA)
 
 
 def _extract_ss_id(listing):
@@ -212,7 +215,7 @@ def update_price_history(listings, today=None):
     Returns the updated price_history dict.
     """
     history = load_price_history()
-    today = today or date.today().isoformat()
+    today = utils.today_iso(today)
     n_fetched = 0
     n_tracked = 0
 

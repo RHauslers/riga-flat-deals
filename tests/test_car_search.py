@@ -356,7 +356,7 @@ class TestCarDedupe(unittest.TestCase):
         a["url"] = "https://www.ss.com/msg/lv/transport/cars/volkswagen/passat/x.html"
         b = _car("pp.lv", "p1", 3900)
         b["url"] = "https://pp.lv/lv/x/!p1"
-        out, merged = car_value.dedupe_cross_source([a, b])
+        out, merged = car_value.dedupe_car_listings([a, b])
         self.assertEqual(merged, 1)
         self.assertEqual(len(out), 1)
         urls = {l.get("url") for l in out[0].get("also_on", [])} | {out[0]["url"]}
@@ -374,7 +374,7 @@ class TestCarDedupe(unittest.TestCase):
             _car("pp.lv", "p7", 3900, fuel="petrol"),
         ]
         for other in cases:
-            out, merged = car_value.dedupe_cross_source([dict(base), other])
+            out, merged = car_value.dedupe_car_listings([dict(base), other])
             self.assertEqual(merged, 0, other["id"])
             self.assertEqual(len(out), 2, other["id"])
 
@@ -717,6 +717,42 @@ class TestWebsiteBuild(_TempPaths):
 
         self.assertEqual(_read(os.path.join(self.digest_dir,
                                             f"digest_{today}.html")), flat)
+
+    def test_website_build_is_byte_for_byte_idempotent(self):
+        """A same-input rebuild must not churn the committed docs tree."""
+        today = date.today().isoformat()
+        self._write(f"digest_{today}.html",
+                    "<html><body><p>1 new/changed, 0 still active</p></body></html>")
+        self._write(f"cars_{today}.html", "<html><body>cars</body></html>")
+        website.build()
+
+        def snapshot():
+            out = {}
+            for root, _dirs, files in os.walk(self.docs_dir):
+                for name in files:
+                    path = os.path.join(root, name)
+                    rel = os.path.relpath(path, self.docs_dir)
+                    with open(path, "rb") as f:
+                        out[rel] = f.read()
+            return out
+
+        first = snapshot()
+        website.build()
+        self.assertEqual(snapshot(), first)
+
+    def test_archive_links_resolve_to_existing_files(self):
+        """Every local archive/day link emitted by archive.html must exist."""
+        today = date.today().isoformat()
+        self._write(f"digest_{today}.html",
+                    "<html><body><p>1 new/changed, 0 still active</p></body></html>")
+        self._write(f"cars_{today}.html", "<html><body>cars</body></html>")
+        website.build()
+        archive = _read(os.path.join(self.docs_dir, "archive.html"))
+        for href in re.findall(r'href="([^"#]+)"', archive):
+            if "://" in href or href.startswith(("mailto:", "data:")):
+                continue
+            path = os.path.normpath(os.path.join(self.docs_dir, href))
+            self.assertTrue(os.path.exists(path), href)
 
     def test_market_tab_built_with_nav(self):
         today = date.today().isoformat()
@@ -1780,11 +1816,14 @@ class TestMainZeroFlats(unittest.TestCase):
                                return_value={}), \
              mock.patch.object(main.cars, "run",
                                return_value="cars ok") as cars_run, \
+             mock.patch.object(main.jobs, "run",
+                               return_value="jobs ok") as jobs_run, \
              mock.patch.object(main.website, "build") as site_build, \
              mock.patch.object(main, "_inject_chat"), \
              mock.patch.object(main.notifier, "save_digest") as save:
             msg = main.run()
         self.assertEqual(cars_run.call_count, 1)
+        self.assertEqual(jobs_run.call_count, 1)
         self.assertEqual(site_build.call_count, 1)
         save.assert_not_called()
         self.assertIn("0 listings", msg)

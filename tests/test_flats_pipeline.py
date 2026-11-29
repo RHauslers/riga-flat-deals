@@ -715,8 +715,10 @@ class TestSeenDealsPrune(unittest.TestCase):
             with open(path, encoding="utf-8") as f:
                 raw = f.read()
             out = _json.loads(raw)
-        self.assertIn("ss.com:keep", out)
-        self.assertNotIn("ss.com:old", out)
+        self.assertEqual(out.get("schema_version"), 1)
+        entries = out.get("entries", out)
+        self.assertIn("ss.com:keep", entries)
+        self.assertNotIn("ss.com:old", entries)
         self.assertNotIn("\n", raw.strip())   # compact write
 
 
@@ -803,7 +805,7 @@ class TestAlsoOnBadge(unittest.TestCase):
         a.update({"street": "Dammes iela 12", "url": "https://www.ss.com/x"})
         b = dict(a, source="city24.lv", id="9", price_eur=49000,
                  url="https://www.city24.lv/y")
-        out, n = utils.dedupe_cross_source([a, b])
+        out, n = utils.dedupe_flat_listings([a, b])
         self.assertEqual(n, 1)
         s = out[0]
         self.assertEqual(s["source"], "ss.com")
@@ -818,7 +820,7 @@ class TestAlsoOnBadge(unittest.TestCase):
                    "url": "https://www.ss.com/x"})
         c = dict(a2, source="city24.lv", id="9", price_eur=51000,
                  url="https://www.city24.lv/y")
-        out2, _ = utils.dedupe_cross_source([a2, c])
+        out2, _ = utils.dedupe_flat_listings([a2, c])
         self.assertIsNone(out2[0].get("also_cheaper"))
 
 
@@ -1052,7 +1054,8 @@ class TestCenuMissCaching(unittest.TestCase):
                 price_history.update_price_history([listing])
                 self.assertEqual(len(calls), 1)  # one fetch total
                 with open(path, encoding="utf-8") as f:
-                    entry = json.load(f)["ss.com:x"]
+                    saved = json.load(f)
+                entry = saved.get("entries", saved)["ss.com:x"]
                 self.assertTrue(entry.get("cenumednieks_attempt"))
 
 
@@ -1232,7 +1235,7 @@ class TestMotivatedSeller(unittest.TestCase):
         self.assertNotIn("showOnMap", cuts)
         cuts_geo = notifier.build_price_cuts_html(
             [dict(listing, lat=56.95, lon=24.1)], pd)
-        self.assertIn("showOnMap(&quot;ss.com:s1&quot;)", cuts_geo)
+        self.assertIn('data-marker-id="ss.com:s1"', cuts_geo)
         # below the min-drop threshold -> no section, no chip
         pd2 = {"ss.com:s1": self._entry(
             original_price=256000, current_price=255000)}
@@ -1848,7 +1851,7 @@ class TestImprove200ColdReview(unittest.TestCase):
         a = _flat(source="ss.com", lid="a", price=100000, area=50.0)
         b = _flat(source="city24.lv", lid="b", price=102000, area=51.0)
         c = _flat(source="ss.com", lid="c", price=104000, area=52.0)
-        out, merged = utils.dedupe_cross_source([a, b, c])
+        out, merged = utils.dedupe_flat_listings([a, b, c])
         self.assertEqual(merged, 2)
         self.assertEqual(len(out), 1)
 
@@ -1888,11 +1891,11 @@ class TestImprove200ColdReview(unittest.TestCase):
         self.assertEqual(pts[0][1], 110)
 
     def test_map_link_escapes_marker_id(self):
-        """A quote in a scraped ad id must not terminate the onclick
-        attribute early."""
+        """A quote in a scraped ad id must stay inert in the data attribute."""
         html = notifier._map_link(_flat(lid="x'y", lat=56.9, lon=24.0))
-        self.assertIn(
-            "showOnMap(&quot;ss.com:x&#x27;y&quot;)", html)
+        self.assertIn('data-marker-id="ss.com:x&#x27;y"', html)
+        self.assertIn('class="map-jump"', html)
+        self.assertNotIn('onclick=', html)
 
     def test_izsoles_detail_http_error_counts_as_failure(self):
         """An HTTP-error detail page must count toward n_failed — without
@@ -1954,7 +1957,7 @@ class TestImprove200ColdReview(unittest.TestCase):
 
     def test_car_value_survives_str_numeric_fields(self):
         """Scraped numerics can arrive as strings; score_and_rank and
-        dedupe_cross_source must coerce, not TypeError mid-run."""
+        dedupe_flat_listings must coerce, not TypeError mid-run."""
         import car_value
         target = {"source": "ss.com", "id": "a", "make": "volkswagen",
                   "model": "golf-7", "year": "2015",
@@ -1973,7 +1976,7 @@ class TestImprove200ColdReview(unittest.TestCase):
         # Dedupe raw-price compare: str vs int must not crash.
         dup = dict(peers[0]); dup.update(source="pp.lv", id="b",
                                          price_eur="6500")
-        out, merged = car_value.dedupe_cross_source(
+        out, merged = car_value.dedupe_car_listings(
             [peers[0], dup])
         self.assertEqual(merged, 1)
 
@@ -2116,13 +2119,13 @@ class TestImprove50ColdReview(unittest.TestCase):
         a["street"] = "Dammes iela 12"
         b = _flat(source="city24.lv", lid="b1", price=55000, area=50.0)
         b["street"] = "Slokas iela 45"
-        out, merged = utils.dedupe_cross_source([a, b])
+        out, merged = utils.dedupe_flat_listings([a, b])
         self.assertEqual(merged, 0)
         self.assertEqual(len(out), 2)
         # Same street with/without 'iela' DOES merge.
         c = _flat(source="city24.lv", lid="c1", price=55000, area=50.0)
         c["street"] = "Dammes 12"
-        out2, merged2 = utils.dedupe_cross_source([a, c])
+        out2, merged2 = utils.dedupe_flat_listings([a, c])
         self.assertEqual(merged2, 1)
         self.assertEqual(len(out2), 1)
 
@@ -2196,3 +2199,61 @@ class TestImprove50ColdReview(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestImprove100ScoringConfig(unittest.TestCase):
+    def test_uncapped_scoring_and_display_cap_are_separate(self):
+        rows = []
+        hist = []
+        for i in range(30):
+            l = {"deal_type": "sale", "district": "Centrs", "rooms": 2,
+                 "area_m2": 50, "price_eur": 50000 + i,
+                 "price_per_m2": 1000 + i}
+            rows.append(dict(l))
+            hist.append(dict(l, scrape_date="2026-01-01", source="ss.com"))
+        scored = scoring.score_and_rank(rows, hist, top_n=None)
+        self.assertEqual(len(scored["sale"]), 30)
+        capped = scoring.cap_scored(scored, top_n=7)
+        self.assertEqual(len(capped["sale"]), 7)
+        self.assertEqual(capped["sale"], scored["sale"][:7])
+
+    def test_degenerate_regression_training_falls_back(self):
+        rows = [{"deal_type": "sale", "district": "Centrs", "rooms": 2,
+                 "area_m2": 50, "price_eur": 50000, "price_per_m2": 1000}]
+        hist = [dict(rows[0], scrape_date="2026-01-01") for _ in range(20)]
+        self.assertIsNone(scoring._regression_scores(rows, hist))
+
+    def test_config_validation_accepts_current_and_rejects_bad_bounds(self):
+        self.assertEqual(config.validate_config(include_paths=False), [])
+        with mock.patch.object(config, "CAR_MIN_PRICE_EUR", 9000),              mock.patch.object(config, "CAR_PRICE_CEILING_EUR", 5000):
+            errors = config.validate_config(include_paths=False)
+        self.assertTrue(any("CAR_MIN_PRICE_EUR" in e for e in errors))
+
+    def test_riga_today_and_coerce_date(self):
+        d = utils.coerce_date("2026-11-29")
+        self.assertEqual(d.isoformat(), "2026-11-29")
+        self.assertEqual(utils.coerce_date(d), d)
+        self.assertRegex(utils.riga_now_str(), r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}")
+
+    def test_json_script_safe_is_case_insensitive(self):
+        safe = utils.json_script_safe('</SCRIPT><script><!--xss')
+        self.assertNotIn("<", safe)
+        self.assertIn(chr(92) + "u003c/SCRIPT>", safe)
+
+    def test_map_link_uses_data_attribute_not_inline_handler(self):
+        listing = {"source": "ss.com", "id": 'x" onclick="evil(1)',
+                   "lat": 56.95, "lon": 24.1}
+        html = notifier._map_link(listing)
+        self.assertIn("class=\"map-jump\"", html)
+        self.assertIn("data-marker-id", html)
+        self.assertNotIn("onclick=\"", html)
+        self.assertIn("&quot;", html)
+
+    def test_map_popup_coerces_numeric_strings(self):
+        rows = geocode.get_map_data([{
+            "source": "ss.com", "id": "1", "lat": 56.95, "lon": 24.1,
+            "price_eur": "50000", "price_per_m2": "1000",
+            "url": "https://www.ss.com/x", "deal_type": "sale"}])
+        self.assertEqual(len(rows), 1)
+        self.assertIn("50,000 EUR", rows[0]["popup"])
+        self.assertIn("1000 EUR/m²", rows[0]["popup"])

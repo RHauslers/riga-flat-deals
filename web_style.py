@@ -371,8 +371,8 @@ tr.style.display=(!needle||tr.textContent.toLowerCase()
 })();</script>"""
 
 
-def style_block(extra=""):
-    """`<style>` element holding BASE_CSS (+ optional page CSS)."""
+def css_text():
+    """Token-filled BASE_CSS, shared by inline digests and hosted assets."""
     css = BASE_CSS
     # Fill token placeholders (kept as bare names so BASE_CSS stays a
     # plain string and safe to embed inside callers' f-strings).
@@ -398,19 +398,27 @@ def style_block(extra=""):
     # L_WARN, etc., or the shorter prefix eats the longer token name.
     for k in sorted(tokens, key=len, reverse=True):
         css = css.replace(k, tokens[k])
-    return f"<style>{css}{extra}</style>{THEME_HEAD_JS}"
+    return css
+
+
+def style_block(extra=""):
+    """`<style>` element holding BASE_CSS (+ optional page CSS)."""
+    return f"<style>{css_text()}{extra}</style>{THEME_HEAD_JS}"
 
 
 def kpi(label, value, cls="", title=""):
     """One dashboard stat chip; `title` adds a hover tooltip."""
     c = f"kpi {cls}".strip()
-    t = f" title='{html.escape(str(title))}'" if title else ""
-    return f"<div class='{c}'{t}><b>{value}</b><span>{label}</span></div>"
+    t = f" title='{html.escape(str(title), quote=True)}'" if title else ""
+    return (f"<div class='{html.escape(c, quote=True)}'{t}>"
+            f"<b>{html.escape(str(value))}</b>"
+            f"<span>{html.escape(str(label))}</span></div>")
 
 
 def badge(text, cls):
     """Rounded status pill."""
-    return f"<span class='badge {cls}'>{text}</span>"
+    return (f"<span class='badge {html.escape(str(cls), quote=True)}'>"
+            f"{html.escape(str(text))}</span>")
 
 
 def motivated_badge():
@@ -452,8 +460,8 @@ def histogram_card_html(prices, bucket_eur, title, note, unit_label="ads",
            f"<text x='{w}' y='{h-2}' font-size='9' text-anchor='end' "
            f"style='fill:var(--faint)'>€{hi*bucket_eur:,}</text></svg>")
     return (f"<div class='card'>"
-            f"<h3 style='margin:0 0 4px 0'>{title}</h3>"
-            f"<p class='note' style='margin:0 0 6px 0'>{note}</p>"
+            f"<h3 style='margin:0 0 4px 0'>{html.escape(str(title))}</h3>"
+            f"<p class='note' style='margin:0 0 6px 0'>{html.escape(str(note))}</p>"
             f"{svg}</div>")
 
 
